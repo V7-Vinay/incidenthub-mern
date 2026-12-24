@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const REQUIRED_ENV_VARS = ["MONGODB_URI", "MONGODB_DB_NAME"];
+const REQUIRED_ENV_VARS = ["MONGODB_URI", "MONGODB_DB_NAME", "JWT_SECRET"];
 
 /**
  * Parses and validates an integer environment variable.
@@ -42,8 +42,8 @@ const parseIntegerEnv = (name, defaultValue, { min = Number.MIN_SAFE_INTEGER, ma
 };
 
 /**
- * Validates that all required environment variables are present and non-empty.
- * @throws {Error} When one or more required environment variables are missing.
+ * Validates that all required environment variables are present and sufficiently configured.
+ * @throws {Error} When one or more required environment variables are missing or weak.
  */
 const validateEnv = () => {
     const missing = REQUIRED_ENV_VARS.filter(
@@ -55,13 +55,20 @@ const validateEnv = () => {
             `Missing required environment variable(s): ${missing.join(", ")}`
         );
     }
+
+    if (process.env.JWT_SECRET.trim().length < 32) {
+        throw new Error(
+            "Invalid environment variable JWT_SECRET: must be at least 32 characters long"
+        );
+    }
 };
 
 const nodeEnv = process.env.NODE_ENV?.trim() || "development";
+const isProduction = nodeEnv === "production";
 
 const env = {
     nodeEnv,
-    isProduction: nodeEnv === "production",
+    isProduction,
     isDevelopment: nodeEnv === "development",
     port: parseIntegerEnv("PORT", 5000, { min: 1, max: 65535 }),
     mongoUri: process.env.MONGODB_URI?.trim() || "",
@@ -84,7 +91,20 @@ const env = {
     rateLimitMax: parseIntegerEnv("RATE_LIMIT_MAX", 100, { min: 1 }),
     shutdownTimeoutMs: parseIntegerEnv("SHUTDOWN_TIMEOUT_MS", 10000, {
         min: 100
-    })
+    }),
+    jwtSecret: process.env.JWT_SECRET?.trim() || "",
+    jwtAccessTokenExpiresIn:
+        process.env.JWT_ACCESS_TOKEN_EXPIRES_IN?.trim() || "15m",
+    jwtRefreshTokenExpiresIn:
+        process.env.JWT_REFRESH_TOKEN_EXPIRES_IN?.trim() || "7d",
+    refreshTokenCookieName:
+        process.env.REFRESH_TOKEN_COOKIE_NAME?.trim() || "refreshToken",
+    refreshCookieOptions: {
+        httpOnly: true,
+        secure: isProduction,
+        sameSite: isProduction ? "strict" : "lax",
+        path: "/api/v1/auth"
+    }
 };
 
 export {

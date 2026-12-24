@@ -79,4 +79,26 @@ describe("Numeric & Proxy Environment Configuration", () => {
             "Invalid environment variable PORT"
         );
     });
+
+    test("validateEnv rejects missing or weak JWT_SECRET", async () => {
+        const origUri = process.env.MONGODB_URI;
+        const origDb = process.env.MONGODB_DB_NAME;
+        const origSecret = process.env.JWT_SECRET;
+
+        process.env.MONGODB_URI = "mongodb://localhost:27017";
+        process.env.MONGODB_DB_NAME = "incidenthub_test";
+        process.env.JWT_SECRET = "too-short";
+        jest.resetModules();
+
+        const { validateEnv } = await import("../../src/config/env.js");
+        expect(() => validateEnv()).toThrow("at least 32 characters");
+
+        process.env.MONGODB_URI = origUri;
+        process.env.MONGODB_DB_NAME = origDb;
+        if (origSecret === undefined) {
+            delete process.env.JWT_SECRET;
+        } else {
+            process.env.JWT_SECRET = origSecret;
+        }
+    });
 });

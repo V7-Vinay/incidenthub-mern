@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+import cookieParser from "cookie-parser";
 import { rateLimit } from "express-rate-limit";
 
 import { env } from "./config/env.js";
@@ -43,9 +44,10 @@ if (env.nodeEnv !== "test") {
     app.use(morgan(env.isProduction ? "combined" : "dev"));
 }
 
-// 4. Request body parsing with payload size limits
+// 4. Request body and cookie parsing
 app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: true, limit: "100kb" }));
+app.use(cookieParser());
 
 // 5. General API rate limiting (uses in-memory store; horizontally scaled deployments will require a shared store such as Redis)
 const apiLimiter = rateLimit({

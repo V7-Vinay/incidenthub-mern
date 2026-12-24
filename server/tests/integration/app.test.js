@@ -1,13 +1,22 @@
 import { jest, describe, test, expect, beforeEach } from "@jest/globals";
 import request from "supertest";
 
-jest.unstable_mockModule("mongoose", () => ({
-    default: {
-        connection: {
-            readyState: 1
-        }
+jest.unstable_mockModule("mongoose", () => {
+    class MockSchema {
+        index() {}
+        pre() {}
+        static Types = { ObjectId: "ObjectId", Mixed: "Mixed" };
     }
-}));
+    return {
+        default: {
+            Schema: MockSchema,
+            model: () => ({}),
+            connection: {
+                readyState: 1
+            }
+        }
+    };
+});
 
 const { default: mongoose } = await import("mongoose");
 const { default: app } = await import("../../src/app.js");
