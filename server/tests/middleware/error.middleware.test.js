@@ -148,7 +148,7 @@ describe("Error Handling Middleware", () => {
 
         const { default: errorHandler } = await import("../../src/middleware/error.middleware.js");
         const app = buildTestApp(errorHandler, (req, res, next) => {
-            next(new Error("mongodb+srv://secret:password@cluster0.mongodb.net failed"));
+            next(new Error("Internal database connection pool exhausted (host=db-internal-01)"));
         });
 
         const res = await request(app).get("/trigger");
