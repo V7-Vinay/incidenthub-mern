@@ -134,3 +134,22 @@ When the frontend is hosted on `*.vercel.app` and the backend on `*.onrender.com
    - `POST /api/v1/auth/refresh` succeeds with `200` and restores the session.
 4. **Logout:** Sign out and verify `POST /api/v1/auth/logout` clears the cookie and redirects to `/login`.
 5. **Rate Limiting:** Verify `RateLimit-*` headers are present on `/api` and `/api/v1/auth/login` responses.
+
+---
+
+## 8. Seeding Demo Data
+
+An idempotent demo seed script is provided at `server/src/scripts/seedDatabase.js` (`npm run seed` in `server/`). It provisions 10 demo users (`engineer` role), 3 projects, 17 project memberships, 18 incidents, 8 comments, and corresponding `Activity` records without modifying or deleting existing records.
+
+- **Local / Development:**
+  ```bash
+  cd server
+  npm run seed
+  ```
+- **Production (MongoDB Atlas):** Requires explicit confirmation when `NODE_ENV=production`:
+  ```bash
+  cd server
+  npm run seed -- --confirm-production
+  ```
+  *(Or set `SEED_CONFIRM_PRODUCTION=true`.)*
+- **Demo Password:** Defaults to `DemoPass123!` (or `SEED_DEMO_PASSWORD` if set). Demo accounts use `@incidenthub.demo` emails (e.g., `alex.morgan@incidenthub.demo`, `sarah.chen@incidenthub.demo`).

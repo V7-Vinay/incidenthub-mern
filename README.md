@@ -10,6 +10,21 @@ It provides project-based collaboration, role-based access control, incident lif
 
 ---
 
+## 🔑 Demo Access
+
+You can explore IncidentHub using the following demo accounts.
+
+**Live Application:** [IncidentHub](https://incidenthub-mern.vercel.app/)
+
+| Role | Email | Password | Scope |
+|---|---|---|---|
+| **Team Head** | `alex.morgan@incidenthub.demo` | `DemoPass123!` | Project Head of *IncidentHub Backend* and *IncidentHub Frontend* |
+| **Member** | `james.wilson@incidenthub.demo` | `DemoPass123!` | Member of *IncidentHub Backend* (Alex Morgan) and *Infrastructure Monitoring* (Sarah Chen) |
+
+> **Note:** These are demonstration accounts created specifically for project evaluation. You can explore project management, team collaboration, incident tracking, and role-based access control.
+
+---
+
 ## 📌 Features & Functionality
 
 ### 🔐 Authentication & Authorization
