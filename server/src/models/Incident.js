@@ -1,5 +1,5 @@
 
-const mongoose = require("mongoose");
+import mongoose from "mongoose";
 
 const incidentSchema = new mongoose.Schema(
     {
@@ -87,4 +87,4 @@ incidentSchema.index({ reportedBy: 1 });
 
 const Incident = mongoose.model("Incident", incidentSchema);
 
-module.exports = Incident;
+export default Incident;

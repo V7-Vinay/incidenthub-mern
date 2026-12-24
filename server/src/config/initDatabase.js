@@ -1,7 +1,7 @@
-const User = require("../models/User");
-const Incident = require("../models/Incident");
-const Comment = require("../models/Comment");
-const Activity = require("../models/Activity");
+import User from "../models/User.js";
+import Incident from "../models/Incident.js";
+import Comment from "../models/Comment.js";
+import Activity from "../models/Activity.js";
 
 const initializeDatabase = async () => {
     try {
@@ -31,4 +31,4 @@ const initializeDatabase = async () => {
     }
 };
 
-module.exports = initializeDatabase;
+export default initializeDatabase;

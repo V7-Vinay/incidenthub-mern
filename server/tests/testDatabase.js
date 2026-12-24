@@ -1,12 +1,13 @@
-const mongoose = require("mongoose");
+import mongoose from "mongoose";
+import dotenv from "dotenv";
+import connectDB from "../src/config/database.js";
+import User from "../src/models/User.js";
+import Incident from "../src/models/Incident.js";
+import Comment from "../src/models/Comment.js";
+import Activity from "../src/models/Activity.js";
+import { getTestDatabaseConfig } from "./helpers/testDbConfig.js";
 
-const connectDB = require("../src/config/database");
-const User = require("../src/models/User");
-const Incident = require("../src/models/Incident");
-const Comment = require("../src/models/Comment");
-const Activity = require("../src/models/Activity");
-
-require("dotenv").config();
+dotenv.config();
 
 const results = [];
 
@@ -26,7 +27,10 @@ const runTests = async () => {
     let testIncident;
 
     try {
-        // 1. Connect to MongoDB
+        // 1. Connect to isolated test MongoDB
+        const { testUri, testDbName } = getTestDatabaseConfig();
+        process.env.MONGODB_URI = testUri;
+        process.env.MONGODB_DB_NAME = testDbName;
         await connectDB();
         console.log("\n========== DATABASE TESTS ==========\n");
 

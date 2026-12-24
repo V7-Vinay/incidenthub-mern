@@ -1,5 +1,10 @@
-const mongoose = require("mongoose");
+import mongoose from "mongoose";
+import { env } from "./env.js";
 
+/**
+ * Establishes the Mongoose connection with bounded selection and connect timeouts.
+ * Propagates connection errors to the caller so the lifecycle controller can handle shutdown.
+ */
 const connectDB = async () => {
     const mongoUri = process.env.MONGODB_URI?.trim();
     const dbName = process.env.MONGODB_DB_NAME?.trim();
@@ -18,14 +23,16 @@ const connectDB = async () => {
 
     try {
         await mongoose.connect(mongoUri, {
-            dbName
+            dbName,
+            serverSelectionTimeoutMS: env.mongoServerSelectionTimeoutMs,
+            connectTimeoutMS: env.mongoConnectTimeoutMs
         });
 
         console.log("MongoDB connected successfully");
     } catch (error) {
         console.error("MongoDB connection failed:", error.message);
-        process.exit(1);
+        throw error;
     }
 };
 
-module.exports = connectDB;
+export default connectDB;

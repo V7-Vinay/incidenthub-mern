@@ -1,9 +1,12 @@
-const mongoose = require("mongoose");
-const bcrypt = require("bcryptjs");
-require("dotenv").config();
+import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
+import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
+import dotenv from "dotenv";
+import User from "../src/models/User.js";
+import Incident from "../src/models/Incident.js";
+import { getTestDatabaseConfig } from "./helpers/testDbConfig.js";
 
-const User = require("../src/models/User");
-const Incident = require("../src/models/Incident");
+dotenv.config();
 
 describe("Phase 1 Model Validation & Security", () => {
     const createdUserIds = [];
@@ -11,7 +14,8 @@ describe("Phase 1 Model Validation & Security", () => {
     let baseUser;
 
     beforeAll(async () => {
-        await mongoose.connect(process.env.MONGODB_URI);
+        const { testUri, testDbName } = getTestDatabaseConfig();
+        await mongoose.connect(testUri, { dbName: testDbName });
         await User.init();
 
         baseUser = await User.create({

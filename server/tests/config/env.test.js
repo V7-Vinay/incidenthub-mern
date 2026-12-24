@@ -1,0 +1,82 @@
+import { jest, describe, test, expect, afterEach } from "@jest/globals";
+import { parseIntegerEnv } from "../../src/config/env.js";
+
+const ENV_KEYS = [
+    "PORT",
+    "TRUST_PROXY",
+    "RATE_LIMIT_WINDOW_MS",
+    "RATE_LIMIT_MAX",
+    "SHUTDOWN_TIMEOUT_MS",
+    "MONGODB_SERVER_SELECTION_TIMEOUT_MS",
+    "MONGODB_CONNECT_TIMEOUT_MS"
+];
+
+describe("Numeric & Proxy Environment Configuration", () => {
+    const originals = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+
+    afterEach(() => {
+        for (const key of ENV_KEYS) {
+            if (originals[key] === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = originals[key];
+            }
+        }
+        jest.resetModules();
+    });
+
+    test("uses defaults when optional numeric environment variables are absent", async () => {
+        for (const key of ENV_KEYS) {
+            delete process.env[key];
+        }
+        jest.resetModules();
+
+        const { env } = await import("../../src/config/env.js");
+
+        expect(env.port).toBe(5000);
+        expect(env.trustProxy).toBe(0);
+        expect(env.rateLimitWindowMs).toBe(15 * 60 * 1000);
+        expect(env.rateLimitMax).toBe(100);
+        expect(env.shutdownTimeoutMs).toBe(10000);
+        expect(env.mongoServerSelectionTimeoutMs).toBe(10000);
+        expect(env.mongoConnectTimeoutMs).toBe(10000);
+    });
+
+    test("rejects malformed, negative, or out-of-range numeric values", () => {
+        process.env.__TEST_NUM__ = "abc";
+        expect(() => parseIntegerEnv("__TEST_NUM__", 5000, { min: 1, max: 65535 })).toThrow(
+            "must be an integer"
+        );
+
+        process.env.__TEST_NUM__ = "0";
+        expect(() => parseIntegerEnv("__TEST_NUM__", 5000, { min: 1, max: 65535 })).toThrow(
+            "must be between 1 and 65535"
+        );
+
+        process.env.__TEST_NUM__ = "70000";
+        expect(() => parseIntegerEnv("__TEST_NUM__", 5000, { min: 1, max: 65535 })).toThrow(
+            "must be between 1 and 65535"
+        );
+
+        process.env.__TEST_NUM__ = "-1";
+        expect(() => parseIntegerEnv("__TEST_NUM__", 0, { min: 0 })).toThrow(
+            "must be >= 0"
+        );
+
+        process.env.__TEST_NUM__ = "50";
+        expect(() => parseIntegerEnv("__TEST_NUM__", 10000, { min: 100 })).toThrow(
+            "must be >= 100"
+        );
+
+        delete process.env.__TEST_NUM__;
+    });
+
+    test("rejects explicitly invalid PORT or TRUST_PROXY on module load", async () => {
+        process.env.PORT = "-10";
+        jest.resetModules();
+
+        await expect(import("../../src/config/env.js")).rejects.toThrow(
+            "Invalid environment variable PORT"
+        );
+    });
+});

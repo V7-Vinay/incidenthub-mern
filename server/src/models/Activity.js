@@ -1,4 +1,4 @@
-const mongoose = require("mongoose");
+import mongoose from "mongoose";
 
 const activitySchema = new mongoose.Schema(
     {
@@ -52,4 +52,4 @@ activitySchema.index({
 
 const Activity = mongoose.model("Activity", activitySchema);
 
-module.exports = Activity;
+export default Activity;
