@@ -63,7 +63,15 @@ const apiLimiter = rateLimit({
 
 app.use("/api", apiLimiter);
 
-// 6. Centralized API routes
+// 6. Root health/welcome route & centralized API routes
+app.get("/", (req, res) => {
+    res.status(200).json({
+        success: true,
+        message: "IncidentHub API is running",
+        health: "/api/v1/health"
+    });
+});
+
 app.use("/api/v1", apiRoutes);
 
 // 7. Unknown route handler (404)

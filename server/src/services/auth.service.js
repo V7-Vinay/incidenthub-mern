@@ -45,6 +45,27 @@ const registerUser = async ({ name, email, password }) => {
 };
 
 /**
+ * Registers a new Team Head user with the "admin" role.
+ */
+const registerTeamHead = async ({ name, email, password }) => {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser) {
+        throw new AppError("An account with this email already exists", 409);
+    }
+
+    const user = await User.create({
+        name: name.trim(),
+        email: normalizedEmail,
+        password,
+        role: "admin"
+    });
+
+    return sanitizeUser(user);
+};
+
+/**
  * Authenticates a user, mints access & refresh tokens, and persists a hashed session.
  */
 const loginUser = async ({ email, password }) => {
@@ -176,6 +197,7 @@ const logoutUser = async (rawRefreshToken) => {
 export {
     sanitizeUser,
     registerUser,
+    registerTeamHead,
     loginUser,
     refreshUserSession,
     logoutUser

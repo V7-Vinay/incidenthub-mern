@@ -3,6 +3,12 @@ import mongoose from "mongoose";
 
 const incidentSchema = new mongoose.Schema(
     {
+        projectId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Project",
+            required: [true, "Project ID is required"]
+        },
+
         title: {
             type: String,
             required: [true, "Title is required"],
@@ -77,6 +83,14 @@ const incidentSchema = new mongoose.Schema(
 
 // Indexes
 incidentSchema.index({
+    projectId: 1,
+    status: 1,
+    severity: 1,
+    createdAt: -1
+});
+incidentSchema.index({ projectId: 1, createdAt: -1 });
+incidentSchema.index({ projectId: 1, assignedTo: 1 });
+incidentSchema.index({
     status: 1,
     severity: 1,
     createdAt: -1
@@ -84,6 +98,7 @@ incidentSchema.index({
 
 incidentSchema.index({ assignedTo: 1 });
 incidentSchema.index({ reportedBy: 1 });
+incidentSchema.index({ createdAt: -1 });
 
 const Incident = mongoose.model("Incident", incidentSchema);
 

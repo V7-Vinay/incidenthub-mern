@@ -18,6 +18,7 @@ const activitySchema = new mongoose.Schema(
             type: String,
             enum: [
                 "INCIDENT_CREATED",
+                "INCIDENT_UPDATED",
                 "STATUS_CHANGED",
                 "SEVERITY_CHANGED",
                 "ENGINEER_ASSIGNED",

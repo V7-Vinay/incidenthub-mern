@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import dotenv from "dotenv";
 import User from "../src/models/User.js";
 import Incident from "../src/models/Incident.js";
+import Project from "../src/models/Project.js";
 import { getTestDatabaseConfig } from "./helpers/testDbConfig.js";
 
 dotenv.config();
@@ -12,11 +13,12 @@ describe("Phase 1 Model Validation & Security", () => {
     const createdUserIds = [];
     const createdIncidentIds = [];
     let baseUser;
+    let baseProject;
 
     beforeAll(async () => {
         const { testUri, testDbName } = getTestDatabaseConfig();
         await mongoose.connect(testUri, { dbName: testDbName });
-        await User.init();
+        await Promise.all([User.init(), Project.init(), Incident.init()]);
 
         baseUser = await User.create({
             name: "Base Engineer",
@@ -25,11 +27,19 @@ describe("Phase 1 Model Validation & Security", () => {
             role: "engineer"
         });
         createdUserIds.push(baseUser._id);
+
+        baseProject = await Project.create({
+            name: "Base Test Project",
+            createdBy: baseUser._id
+        });
     });
 
     afterAll(async () => {
         if (createdIncidentIds.length > 0) {
             await Incident.deleteMany({ _id: { $in: createdIncidentIds } });
+        }
+        if (baseProject?._id) {
+            await Project.deleteOne({ _id: baseProject._id });
         }
         if (createdUserIds.length > 0) {
             await User.deleteMany({ _id: { $in: createdUserIds } });
@@ -140,6 +150,7 @@ describe("Phase 1 Model Validation & Security", () => {
     describe("Incident Model", () => {
         test("valid incident can be created with default status", async () => {
             const incident = await Incident.create({
+                projectId: baseProject._id,
                 title: "  API Gateway Latency  ",
                 description: "  High p99 latency on /api/v1/incidents  ",
                 severity: "high",

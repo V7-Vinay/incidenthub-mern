@@ -7,6 +7,7 @@ import {
 } from "../validators/auth.validator.js";
 import {
     register,
+    registerTeamHead,
     login,
     refresh,
     logout,
@@ -16,6 +17,7 @@ import {
 const router = express.Router();
 
 router.post("/register", registerValidator, validateRequest, register);
+router.post("/register-team-head", registerValidator, validateRequest, registerTeamHead);
 router.post("/login", loginValidator, validateRequest, login);
 router.post("/refresh", refresh);
 router.post("/logout", logout);

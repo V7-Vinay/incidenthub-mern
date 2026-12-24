@@ -7,6 +7,11 @@ import Incident from "../src/models/Incident.js";
 import Comment from "../src/models/Comment.js";
 import Activity from "../src/models/Activity.js";
 import RefreshTokenSession from "../src/models/RefreshTokenSession.js";
+import Team from "../src/models/Team.js";
+import TeamInvitation from "../src/models/TeamInvitation.js";
+import Project from "../src/models/Project.js";
+import ProjectMember from "../src/models/ProjectMember.js";
+import ProjectInvitation from "../src/models/ProjectInvitation.js";
 
 describe("Database Connection Failures & Initialization Safety", () => {
     const originalUri = process.env.MONGODB_URI;
@@ -38,7 +43,18 @@ describe("Database Connection Failures & Initialization Safety", () => {
         const existingError = new Error("NamespaceExists");
         existingError.code = 48;
 
-        for (const model of [User, Incident, Comment, Activity, RefreshTokenSession]) {
+        for (const model of [
+            User,
+            Incident,
+            Comment,
+            Activity,
+            RefreshTokenSession,
+            Team,
+            TeamInvitation,
+            Project,
+            ProjectMember,
+            ProjectInvitation
+        ]) {
             jest.spyOn(model, "createCollection").mockRejectedValueOnce(existingError);
             jest.spyOn(model, "createIndexes").mockResolvedValueOnce([]);
         }

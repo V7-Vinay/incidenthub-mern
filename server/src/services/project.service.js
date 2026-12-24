@@ -1,0 +1,629 @@
+import crypto from "crypto";
+import mongoose from "mongoose";
+import Project from "../models/Project.js";
+import ProjectMember from "../models/ProjectMember.js";
+import ProjectInvitation from "../models/ProjectInvitation.js";
+import Incident from "../models/Incident.js";
+import Activity from "../models/Activity.js";
+import User from "../models/User.js";
+import AppError from "../utils/AppError.js";
+import { hashToken } from "../utils/token.utils.js";
+import { runInOptionalTransaction } from "../utils/transaction.utils.js";
+import { env } from "../config/env.js";
+
+const SAFE_USER_FIELDS = "name email role isActive";
+const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Verifies the project exists and the actor is either a ProjectMember or a platform admin.
+ */
+const assertProjectAccess = async (projectId, actor) => {
+    const project = await Project.findById(projectId);
+    if (!project) {
+        throw new AppError("Project not found", 404);
+    }
+
+    const membership = await ProjectMember.findOne({
+        projectId: project._id,
+        userId: actor.id
+    });
+
+    if (!membership && actor.role !== "admin") {
+        throw new AppError("You do not have access to this project", 403);
+    }
+
+    return { project, membership };
+};
+
+/**
+ * Verifies the actor is the project's team_head (or platform admin).
+ */
+const assertProjectTeamHead = async (projectId, actor) => {
+    const { project, membership } = await assertProjectAccess(projectId, actor);
+
+    if (actor.role === "admin" || membership?.role === "team_head") {
+        return { project, membership };
+    }
+
+    throw new AppError(
+        "Only the project team head can perform this action",
+        403
+    );
+};
+
+/**
+ * Returns all Project IDs accessible to a non-admin actor.
+ */
+const getAccessibleProjectIds = async (userId) => {
+    const memberships = await ProjectMember.find({ userId }).select("projectId");
+    return memberships.map((m) => m.projectId);
+};
+
+const createProject = async ({ name, description = "" }, actor) => {
+    const createdProject = await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const [project] = await Project.create(
+            [
+                {
+                    name,
+                    description,
+                    createdBy: actor.id
+                }
+            ],
+            opts
+        );
+
+        await ProjectMember.create(
+            [
+                {
+                    projectId: project._id,
+                    userId: actor.id,
+                    role: "team_head"
+                }
+            ],
+            opts
+        );
+
+        return project;
+    });
+
+    return getProjectById(createdProject._id, actor);
+};
+
+const listProjects = async (actor) => {
+    const memberships = await ProjectMember.find({ userId: actor.id });
+    const roleByProjectId = new Map(
+        memberships.map((m) => [m.projectId.toString(), m.role])
+    );
+
+    const projectFilter =
+        actor.role === "admin"
+            ? {}
+            : { _id: { $in: memberships.map((m) => m.projectId) } };
+
+    const projects = await Project.find(projectFilter)
+        .sort({ isArchived: 1, createdAt: -1 })
+        .populate("createdBy", SAFE_USER_FIELDS);
+
+    const projectIds = projects.map((p) => p._id);
+
+    const [memberCounts, incidentCounts] = await Promise.all([
+        ProjectMember.aggregate([
+            { $match: { projectId: { $in: projectIds } } },
+            { $group: { _id: "$projectId", count: { $sum: 1 } } }
+        ]),
+        Incident.aggregate([
+            { $match: { projectId: { $in: projectIds } } },
+            { $group: { _id: "$projectId", count: { $sum: 1 } } }
+        ])
+    ]);
+
+    const memberCountMap = new Map(
+        memberCounts.map((c) => [c._id.toString(), c.count])
+    );
+    const incidentCountMap = new Map(
+        incidentCounts.map((c) => [c._id.toString(), c.count])
+    );
+
+    return projects.map((p) => {
+        const pid = p._id.toString();
+        return {
+            ...p.toObject(),
+            myRole:
+                roleByProjectId.get(pid) ||
+                (actor.role === "admin" ? "team_head" : "member"),
+            memberCount: memberCountMap.get(pid) || 0,
+            incidentCount: incidentCountMap.get(pid) || 0
+        };
+    });
+};
+
+const getProjectById = async (projectId, actor) => {
+    const { project, membership } = await assertProjectAccess(projectId, actor);
+
+    const populatedProject = await Project.findById(project._id).populate(
+        "createdBy",
+        SAFE_USER_FIELDS
+    );
+
+    const members = await ProjectMember.find({ projectId: project._id })
+        .sort({ role: -1, joinedAt: 1 })
+        .populate("userId", SAFE_USER_FIELDS);
+
+    const [recentIncidents, incidentCount] = await Promise.all([
+        Incident.find({ projectId: project._id })
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .populate("reportedBy", SAFE_USER_FIELDS)
+            .populate("assignedTo", SAFE_USER_FIELDS),
+        Incident.countDocuments({ projectId: project._id })
+    ]);
+
+    const recentIncidentIds = recentIncidents.map((i) => i._id);
+    const recentActivity =
+        recentIncidentIds.length > 0
+            ? await Activity.find({ incidentId: { $in: recentIncidentIds } })
+                  .sort({ createdAt: -1 })
+                  .limit(10)
+                  .populate("performedBy", SAFE_USER_FIELDS)
+            : [];
+
+    return {
+        project: {
+            ...populatedProject.toObject(),
+            myRole:
+                membership?.role ||
+                (actor.role === "admin" ? "team_head" : "member"),
+            memberCount: members.length,
+            incidentCount
+        },
+        members: members.map((m) => ({
+            id: m._id.toString(),
+            user: m.userId,
+            role: m.role,
+            joinedAt: m.joinedAt
+        })),
+        recentIncidents,
+        recentActivity
+    };
+};
+
+const updateProject = async (projectId, payload, actor) => {
+    const { project } = await assertProjectTeamHead(projectId, actor);
+
+    if (payload.name === undefined && payload.description === undefined) {
+        throw new AppError("No valid project update fields provided", 400);
+    }
+
+    if (payload.name !== undefined) {
+        project.name = payload.name;
+    }
+    if (payload.description !== undefined) {
+        project.description = payload.description;
+    }
+
+    await project.save();
+    return getProjectById(project._id, actor);
+};
+
+const archiveProject = async (projectId, actor) => {
+    const { project } = await assertProjectTeamHead(projectId, actor);
+
+    if (project.isArchived) {
+        throw new AppError("Project is already archived", 400);
+    }
+
+    project.isArchived = true;
+    await project.save();
+
+    return Project.findById(project._id).populate("createdBy", SAFE_USER_FIELDS);
+};
+
+const createInvitation = async (projectId, { email, userId }, actor) => {
+    const { project } = await assertProjectTeamHead(projectId, actor);
+
+    if (project.isArchived) {
+        throw new AppError(
+            "Cannot invite members to an archived project",
+            400
+        );
+    }
+
+    let normalizedEmail = email?.trim().toLowerCase() || "";
+    let existingUser = null;
+
+    if (userId) {
+        existingUser = await User.findById(userId).select(SAFE_USER_FIELDS);
+        if (!existingUser) {
+            throw new AppError("Target user not found", 404);
+        }
+        if (!existingUser.isActive) {
+            throw new AppError("Cannot invite an inactive user", 400);
+        }
+        normalizedEmail = existingUser.email.toLowerCase();
+    } else if (normalizedEmail) {
+        existingUser = await User.findOne({ email: normalizedEmail });
+    }
+
+    if (existingUser) {
+        const existingMember = await ProjectMember.findOne({
+            projectId: project._id,
+            userId: existingUser._id
+        });
+        if (existingMember) {
+            throw new AppError(
+                "User is already a member of this project",
+                409
+            );
+        }
+    }
+
+    const existingPending = await ProjectInvitation.findOne({
+        projectId: project._id,
+        email: normalizedEmail,
+        status: "pending",
+        expiresAt: { $gt: new Date() }
+    });
+
+    if (existingPending) {
+        throw new AppError(
+            "A pending invitation already exists for this email",
+            409
+        );
+    }
+
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
+
+    const invitation = await ProjectInvitation.create({
+        projectId: project._id,
+        email: normalizedEmail,
+        invitedBy: actor.id,
+        tokenHash,
+        expiresAt,
+        status: "pending"
+    });
+
+    const invitationUrl = `${env.clientUrl}/invitations/${rawToken}`;
+
+    return {
+        invitation: {
+            id: invitation._id.toString(),
+            projectId: project._id.toString(),
+            email: invitation.email,
+            status: invitation.status,
+            expiresAt: invitation.expiresAt,
+            createdAt: invitation.createdAt
+        },
+        invitationUrl
+    };
+};
+
+const listProjectInvitations = async (projectId, actor) => {
+    await assertProjectTeamHead(projectId, actor);
+
+    const invitations = await ProjectInvitation.find({
+        projectId,
+        status: "pending",
+        expiresAt: { $gt: new Date() }
+    })
+        .select("-tokenHash")
+        .sort({ createdAt: -1 })
+        .populate("invitedBy", SAFE_USER_FIELDS);
+
+    return invitations;
+};
+
+const revokeInvitation = async (projectId, invitationId, actor) => {
+    await assertProjectTeamHead(projectId, actor);
+
+    const invitation = await ProjectInvitation.findOne({
+        _id: invitationId,
+        projectId
+    });
+
+    if (!invitation) {
+        throw new AppError("Invitation not found", 404);
+    }
+
+    if (invitation.status !== "pending") {
+        throw new AppError("Only pending invitations can be revoked", 400);
+    }
+
+    invitation.status = "revoked";
+    invitation.respondedAt = new Date();
+    await invitation.save();
+};
+
+const removeProjectMember = async (projectId, targetUserId, actor) => {
+    const { project } = await assertProjectTeamHead(projectId, actor);
+
+    if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+        throw new AppError("Invalid userId format", 400);
+    }
+
+    const membership = await ProjectMember.findOne({
+        projectId: project._id,
+        userId: targetUserId
+    });
+
+    if (!membership) {
+        throw new AppError("User is not a member of this project", 404);
+    }
+
+    if (membership.role === "team_head") {
+        throw new AppError("Cannot remove the project team head", 400);
+    }
+
+    await ProjectMember.deleteOne({ _id: membership._id });
+};
+
+const validateInvitationToken = async (rawToken) => {
+    const tokenHash = hashToken(rawToken);
+
+    const invitation = await ProjectInvitation.findOne({ tokenHash })
+        .select("-tokenHash")
+        .populate("projectId", "name description isArchived")
+        .populate("invitedBy", SAFE_USER_FIELDS);
+
+    if (!invitation) {
+        throw new AppError("Invitation not found", 404);
+    }
+
+    if (invitation.status === "pending" && invitation.expiresAt <= new Date()) {
+        invitation.status = "expired";
+        await invitation.save();
+        throw new AppError("Invitation has expired", 410);
+    }
+
+    if (invitation.status !== "pending") {
+        throw new AppError(
+            `Invitation is no longer valid (status: ${invitation.status})`,
+            invitation.status === "expired" ? 410 : 400
+        );
+    }
+
+    if (!invitation.projectId || invitation.projectId.isArchived) {
+        throw new AppError("Target project is archived or unavailable", 400);
+    }
+
+    return invitation;
+};
+
+const acceptInvitationToken = async (rawToken, actor) => {
+    const tokenHash = hashToken(rawToken);
+
+    const invitation = await ProjectInvitation.findOne({ tokenHash });
+    if (!invitation) {
+        throw new AppError("Invitation not found", 404);
+    }
+
+    if (invitation.status === "pending" && invitation.expiresAt <= new Date()) {
+        invitation.status = "expired";
+        await invitation.save();
+        throw new AppError("Invitation has expired", 410);
+    }
+
+    if (invitation.status !== "pending") {
+        throw new AppError(
+            `Invitation is no longer valid (status: ${invitation.status})`,
+            invitation.status === "expired" ? 410 : 400
+        );
+    }
+
+    if (actor.email.toLowerCase() !== invitation.email.toLowerCase()) {
+        throw new AppError(
+            "This invitation was issued for a different email address",
+            403
+        );
+    }
+
+    const project = await Project.findById(invitation.projectId);
+    if (!project || project.isArchived) {
+        throw new AppError("Target project is archived or unavailable", 400);
+    }
+
+    await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
+
+        const existingMember = await ProjectMember.findOne(
+            { projectId: project._id, userId: actor.id },
+            null,
+            opts
+        );
+
+        if (!existingMember) {
+            await ProjectMember.create(
+                [
+                    {
+                        projectId: project._id,
+                        userId: actor.id,
+                        role: "member"
+                    }
+                ],
+                opts
+            );
+        }
+
+        invitation.status = "accepted";
+        invitation.respondedAt = new Date();
+        await invitation.save(opts);
+    });
+
+    return getProjectById(project._id, actor);
+};
+
+const getAvailableProjectUsers = async (projectId, queryParams, actor) => {
+    await assertProjectTeamHead(projectId, actor);
+
+    const search = queryParams.search?.trim() || "";
+    const invitationFilter = queryParams.invitationStatus || "all";
+    const page = Number(queryParams.page) || 1;
+    const limit = Number(queryParams.limit) || 8;
+
+    const currentMembers = await ProjectMember.find({ projectId }).select(
+        "userId"
+    );
+    const excludedUserIds = currentMembers.map((m) => m.userId);
+
+    const userFilter = {
+        _id: { $nin: excludedUserIds },
+        isActive: true
+    };
+
+    if (search) {
+        const regex = new RegExp(escapeRegex(search), "i");
+        userFilter.$or = [{ name: regex }, { email: regex }];
+    }
+
+    const [candidateUsers, projectInvitations] = await Promise.all([
+        User.find(userFilter).select(SAFE_USER_FIELDS).sort({ name: 1 }),
+        ProjectInvitation.find({
+            projectId,
+            status: { $in: ["pending", "declined", "accepted"] }
+        }).sort({ createdAt: -1 })
+    ]);
+
+    const latestInvByEmail = new Map();
+    for (const inv of projectInvitations) {
+        const key = inv.email.toLowerCase();
+        if (!latestInvByEmail.has(key)) {
+            latestInvByEmail.set(key, inv);
+        }
+    }
+
+    let enriched = candidateUsers.map((u) => {
+        const latestInv = latestInvByEmail.get(u.email.toLowerCase()) || null;
+        let invitationStatus = latestInv ? latestInv.status : "none";
+        if (
+            invitationStatus === "pending" &&
+            latestInv.expiresAt <= new Date()
+        ) {
+            invitationStatus = "none";
+        }
+        return {
+            id: u._id.toString(),
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            invitationStatus,
+            pendingInvitationId:
+                invitationStatus === "pending" ? latestInv._id.toString() : null
+        };
+    });
+
+    if (invitationFilter !== "all") {
+        enriched = enriched.filter((u) => u.invitationStatus === invitationFilter);
+    }
+
+    const total = enriched.length;
+    const totalPages = Math.ceil(total / limit) || 0;
+    const start = (page - 1) * limit;
+
+    return {
+        users: enriched.slice(start, start + limit),
+        pagination: {
+            page,
+            limit,
+            total,
+            totalPages
+        }
+    };
+};
+
+const listIncomingProjectInvitations = async (actor) =>
+    ProjectInvitation.find({
+        email: actor.email.toLowerCase(),
+        status: "pending",
+        expiresAt: { $gt: new Date() }
+    })
+        .select("-tokenHash")
+        .sort({ createdAt: -1 })
+        .populate("projectId", "name description isArchived")
+        .populate("invitedBy", SAFE_USER_FIELDS);
+
+const respondToProjectInvitationById = async (invitationId, action, actor) => {
+    const invitation = await ProjectInvitation.findById(invitationId);
+    if (!invitation) {
+        throw new AppError("Invitation not found", 404);
+    }
+
+    if (invitation.email.toLowerCase() !== actor.email.toLowerCase()) {
+        throw new AppError(
+            "This invitation was issued for a different email address",
+            403
+        );
+    }
+
+    if (invitation.status === "pending" && invitation.expiresAt <= new Date()) {
+        invitation.status = "expired";
+        await invitation.save();
+        throw new AppError("Invitation has expired", 410);
+    }
+
+    if (invitation.status !== "pending") {
+        throw new AppError("Invitation has already been processed", 400);
+    }
+
+    const project = await Project.findById(invitation.projectId);
+    if (!project || project.isArchived) {
+        throw new AppError("Target project is archived or unavailable", 400);
+    }
+
+    if (action === "accept") {
+        await runInOptionalTransaction(async (session) => {
+            const opts = session ? { session } : {};
+            const existing = await ProjectMember.findOne(
+                { projectId: project._id, userId: actor.id },
+                null,
+                opts
+            );
+            if (!existing) {
+                await ProjectMember.create(
+                    [
+                        {
+                            projectId: project._id,
+                            userId: actor.id,
+                            role: "member"
+                        }
+                    ],
+                    opts
+                );
+            }
+            invitation.status = "accepted";
+            invitation.respondedAt = new Date();
+            await invitation.save(opts);
+        });
+    } else {
+        invitation.status = "declined";
+        invitation.respondedAt = new Date();
+        await invitation.save();
+    }
+
+    return {
+        status: invitation.status,
+        projectId: project._id.toString()
+    };
+};
+
+export {
+    assertProjectAccess,
+    assertProjectTeamHead,
+    getAccessibleProjectIds,
+    createProject,
+    listProjects,
+    getProjectById,
+    updateProject,
+    archiveProject,
+    createInvitation,
+    listProjectInvitations,
+    revokeInvitation,
+    removeProjectMember,
+    validateInvitationToken,
+    acceptInvitationToken,
+    getAvailableProjectUsers,
+    listIncomingProjectInvitations,
+    respondToProjectInvitationById
+};
