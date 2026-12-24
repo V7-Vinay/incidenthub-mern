@@ -86,7 +86,7 @@ describe("Phase 4 Incident Management APIs", () => {
             createdBy: adminUser._id
         });
         await ProjectMember.create([
-            { projectId: testProject._id, userId: adminUser._id, role: "team_head" },
+            { projectId: testProject._id, userId: adminUser._id, role: "project_head" },
             { projectId: testProject._id, userId: engineer1._id, role: "member" },
             { projectId: testProject._id, userId: engineer2._id, role: "member" }
         ]);
@@ -130,23 +130,33 @@ describe("Phase 4 Incident Management APIs", () => {
     });
 
     describe("POST /api/v1/incidents", () => {
-        test("creates incident with open status, sets reportedBy from token, and logs activity", async () => {
+        test("team head creates incident with assignee, sets reportedBy from token, and logs activity", async () => {
             const res = await request(app)
                 .post("/api/v1/incidents")
-                .set("Authorization", `Bearer ${engineer1Token}`)
+                .set("Authorization", `Bearer ${adminToken}`)
                 .send(samplePayload({ assignedTo: engineer2._id.toString() }));
 
             expect(res.status).toBe(201);
             expect(res.body.success).toBe(true);
             const inc = res.body.data.incident;
             expect(inc.status).toBe("open");
-            expect(inc.reportedBy._id).toBe(engineer1._id.toString());
+            expect(inc.reportedBy._id).toBe(adminUser._id.toString());
             expect(inc.reportedBy.password).toBeUndefined();
             expect(inc.assignedTo._id).toBe(engineer2._id.toString());
 
             const activities = await Activity.find({ incidentId: inc._id });
             expect(activities).toHaveLength(1);
             expect(activities[0].action).toBe("INCIDENT_CREATED");
+        });
+
+        test("rejects member attempting to assign incident during creation with 403", async () => {
+            const res = await request(app)
+                .post("/api/v1/incidents")
+                .set("Authorization", `Bearer ${engineer1Token}`)
+                .send(samplePayload({ assignedTo: engineer2._id.toString() }));
+
+            expect(res.status).toBe(403);
+            expect(res.body.success).toBe(false);
         });
 
         test("rejects unauthenticated creation with 401", async () => {
@@ -172,22 +182,22 @@ describe("Phase 4 Incident Management APIs", () => {
             expect(res.body.errors.length).toBeGreaterThanOrEqual(3);
         });
 
-        test("rejects invalid, inactive, or non-engineer assignees", async () => {
+        test("rejects invalid, inactive, or non-engineer assignees when team head creates", async () => {
             const missingRes = await request(app)
                 .post("/api/v1/incidents")
-                .set("Authorization", `Bearer ${engineer1Token}`)
+                .set("Authorization", `Bearer ${adminToken}`)
                 .send(samplePayload({ assignedTo: new mongoose.Types.ObjectId().toString() }));
             expect(missingRes.status).toBe(404);
 
             const inactiveRes = await request(app)
                 .post("/api/v1/incidents")
-                .set("Authorization", `Bearer ${engineer1Token}`)
+                .set("Authorization", `Bearer ${adminToken}`)
                 .send(samplePayload({ assignedTo: inactiveEngineer._id.toString() }));
             expect(inactiveRes.status).toBe(400);
 
             const adminAssigneeRes = await request(app)
                 .post("/api/v1/incidents")
-                .set("Authorization", `Bearer ${engineer1Token}`)
+                .set("Authorization", `Bearer ${adminToken}`)
                 .send(samplePayload({ assignedTo: adminUser._id.toString() }));
             expect(adminAssigneeRes.status).toBe(400);
         });
@@ -246,21 +256,24 @@ describe("Phase 4 Incident Management APIs", () => {
     });
 
     describe("PATCH /api/v1/incidents/:id", () => {
-        test("allows reporter, assignee, and admin to update; rejects unrelated engineer with 403", async () => {
+        test("allows project members and project head to update; rejects non-member with 403", async () => {
             const createRes = await request(app)
                 .post("/api/v1/incidents")
                 .set("Authorization", `Bearer ${engineer1Token}`)
                 .send(samplePayload());
             const id = createRes.body.data.incident._id;
 
-            // Unrelated engineer2 rejected
-            const unauthRes = await request(app)
+            // Fellow project member engineer2 CAN update incident in shared project
+            const memberUpdateRes = await request(app)
                 .patch(`/api/v1/incidents/${id}`)
                 .set("Authorization", `Bearer ${engineer2Token}`)
-                .send({ title: "Unauthorized edit" });
-            expect(unauthRes.status).toBe(403);
+                .send({ title: "Updated by project member" });
+            expect(memberUpdateRes.status).toBe(200);
+            expect(memberUpdateRes.body.data.incident.title).toBe(
+                "Updated by project member"
+            );
 
-            // Reporter engineer1 allowed + resolves incident
+            // Reporter engineer1 resolves incident
             const updateRes = await request(app)
                 .patch(`/api/v1/incidents/${id}`)
                 .set("Authorization", `Bearer ${engineer1Token}`)
@@ -271,7 +284,7 @@ describe("Phase 4 Incident Management APIs", () => {
             expect(updateRes.body.data.incident.status).toBe("resolved");
             expect(updateRes.body.data.incident.resolvedAt).not.toBeNull();
 
-            // Admin reopens incident -> resolvedAt cleared
+            // Project head reopens incident -> resolvedAt cleared
             const reopenRes = await request(app)
                 .patch(`/api/v1/incidents/${id}`)
                 .set("Authorization", `Bearer ${adminToken}`)

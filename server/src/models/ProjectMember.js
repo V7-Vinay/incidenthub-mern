@@ -16,7 +16,7 @@ const projectMemberSchema = new mongoose.Schema(
 
         role: {
             type: String,
-            enum: ["team_head", "member"],
+            enum: ["project_head", "member"],
             required: true,
             default: "member"
         },

@@ -8,6 +8,8 @@ import TeamInvitation from "../models/TeamInvitation.js";
 import Project from "../models/Project.js";
 import ProjectMember from "../models/ProjectMember.js";
 import ProjectInvitation from "../models/ProjectInvitation.js";
+import Organization from "../models/Organization.js";
+import OrganizationMember from "../models/OrganizationMember.js";
 
 const initializeDatabase = async () => {
     try {
@@ -19,6 +21,8 @@ const initializeDatabase = async () => {
             RefreshTokenSession,
             Team,
             TeamInvitation,
+            Organization,
+            OrganizationMember,
             Project,
             ProjectMember,
             ProjectInvitation
@@ -41,20 +45,6 @@ const initializeDatabase = async () => {
         );
 
         console.log("Indexes initialized");
-
-        if (process.env.NODE_ENV !== "test") {
-            const defaultHeadEmail = "admin@incidenthub.com";
-            const existingHead = await User.findOne({ email: defaultHeadEmail });
-            if (!existingHead) {
-                await User.create({
-                    name: "Team Head Admin",
-                    email: defaultHeadEmail,
-                    password: "Admin@1234",
-                    role: "admin"
-                });
-                console.log("Default Team Head account seeded (admin@incidenthub.com)");
-            }
-        }
     } catch (error) {
         console.error("Database initialization failed:", error.message);
         throw error;

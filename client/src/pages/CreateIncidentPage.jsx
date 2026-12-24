@@ -24,11 +24,13 @@ const CreateIncidentPage = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const activeProjectId = form.projectId || selectedProjectId;
+  const activeProject = projects.find((p) => p._id === activeProjectId);
+  const canAssignOnCreate = activeProject?.myRole === "project_head";
 
   useEffect(() => {
     let active = true;
     const loadProjectEngineers = async () => {
-      if (!activeProjectId) {
+      if (!activeProjectId || !canAssignOnCreate) {
         if (active) setKnownEngineers([]);
         return;
       }
@@ -50,7 +52,7 @@ const CreateIncidentPage = () => {
     return () => {
       active = false;
     };
-  }, [activeProjectId]);
+  }, [activeProjectId, canAssignOnCreate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -76,7 +78,7 @@ const CreateIncidentPage = () => {
         category: form.category,
         affectedService: form.affectedService.trim()
       };
-      if (form.assignedTo.trim()) {
+      if (canAssignOnCreate && form.assignedTo.trim()) {
         payload.assignedTo = form.assignedTo.trim();
       }
       const res = await createIncidentRequest(payload);
@@ -244,42 +246,44 @@ const CreateIncidentPage = () => {
             />
           </div>
 
-          <div>
-            <label
-              htmlFor="inc-assignee"
-              className="mb-1.5 block text-xs font-medium text-[#A3A3AD]"
-            >
-              Assign Engineer (optional)
-            </label>
-            {knownEngineers.length > 0 ? (
-              <select
-                id="inc-assignee"
-                value={form.assignedTo}
-                onChange={(e) =>
-                  setForm({ ...form, assignedTo: e.target.value })
-                }
-                className="w-full rounded-xl border border-white/[0.08] bg-[#292933] px-3.5 py-2.5 text-sm text-[#F5F5F7] focus:border-[#3B5BFF] focus:outline-none"
+          {canAssignOnCreate && (
+            <div>
+              <label
+                htmlFor="inc-assignee"
+                className="mb-1.5 block text-xs font-medium text-[#A3A3AD]"
               >
-                <option value="">Unassigned</option>
-                {knownEngineers.map((eng) => (
-                  <option key={eng._id} value={eng._id}>
-                    {eng.name} ({eng.email})
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                id="inc-assignee"
-                type="text"
-                value={form.assignedTo}
-                onChange={(e) =>
-                  setForm({ ...form, assignedTo: e.target.value })
-                }
-                placeholder="Optional engineer User ID"
-                className="w-full rounded-xl border border-white/[0.08] bg-[#292933] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder-[#6E6E7A] focus:border-[#3B5BFF] focus:outline-none"
-              />
-            )}
-          </div>
+                Assign Engineer (optional)
+              </label>
+              {knownEngineers.length > 0 ? (
+                <select
+                  id="inc-assignee"
+                  value={form.assignedTo}
+                  onChange={(e) =>
+                    setForm({ ...form, assignedTo: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#292933] px-3.5 py-2.5 text-sm text-[#F5F5F7] focus:border-[#3B5BFF] focus:outline-none"
+                >
+                  <option value="">Unassigned</option>
+                  {knownEngineers.map((eng) => (
+                    <option key={eng._id} value={eng._id}>
+                      {eng.name} ({eng.email})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="inc-assignee"
+                  type="text"
+                  value={form.assignedTo}
+                  onChange={(e) =>
+                    setForm({ ...form, assignedTo: e.target.value })
+                  }
+                  placeholder="Optional engineer User ID"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#292933] px-3.5 py-2.5 text-sm text-[#F5F5F7] placeholder-[#6E6E7A] focus:border-[#3B5BFF] focus:outline-none"
+                />
+              )}
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <Link

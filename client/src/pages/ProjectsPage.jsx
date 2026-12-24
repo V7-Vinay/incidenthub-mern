@@ -113,7 +113,7 @@ const ProjectsPage = () => {
               </button>
             </div>
             <p className="mt-1 text-xs text-[#A3A3AD]">
-              You will automatically become the Team Head for this project.
+              You will automatically become the Project Head for this project.
             </p>
 
             {formError && (
@@ -223,7 +223,7 @@ const ProjectsPage = () => {
                         </h2>
                         <span className="inline-flex items-center gap-1 text-[11px] capitalize text-[#A3A3AD]">
                           <Shield className="h-3 w-3 text-[#3B5BFF]" />
-                          {project.myRole === "team_head" ? "Team Head" : "Member"}
+                          {project.myRole === "project_head" ? "Project Head" : "Member"}
                         </span>
                       </div>
                     </div>

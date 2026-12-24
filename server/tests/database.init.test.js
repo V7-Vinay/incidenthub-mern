@@ -12,6 +12,8 @@ import TeamInvitation from "../src/models/TeamInvitation.js";
 import Project from "../src/models/Project.js";
 import ProjectMember from "../src/models/ProjectMember.js";
 import ProjectInvitation from "../src/models/ProjectInvitation.js";
+import Organization from "../src/models/Organization.js";
+import OrganizationMember from "../src/models/OrganizationMember.js";
 
 describe("Database Connection Failures & Initialization Safety", () => {
     const originalUri = process.env.MONGODB_URI;
@@ -53,7 +55,9 @@ describe("Database Connection Failures & Initialization Safety", () => {
             TeamInvitation,
             Project,
             ProjectMember,
-            ProjectInvitation
+            ProjectInvitation,
+            Organization,
+            OrganizationMember
         ]) {
             jest.spyOn(model, "createCollection").mockRejectedValueOnce(existingError);
             jest.spyOn(model, "createIndexes").mockResolvedValueOnce([]);

@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import Project from "../models/Project.js";
 import ProjectMember from "../models/ProjectMember.js";
 import ProjectInvitation from "../models/ProjectInvitation.js";
+import OrganizationMember from "../models/OrganizationMember.js";
 import Incident from "../models/Incident.js";
 import Activity from "../models/Activity.js";
 import User from "../models/User.js";
@@ -16,7 +17,8 @@ const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Verifies the project exists and the actor is either a ProjectMember or a platform admin.
+ * Verifies the project exists and the actor holds a ProjectMember record.
+ * Organization-level roles do not silently bypass project membership.
  */
 const assertProjectAccess = async (projectId, actor) => {
     const project = await Project.findById(projectId);
@@ -29,7 +31,7 @@ const assertProjectAccess = async (projectId, actor) => {
         userId: actor.id
     });
 
-    if (!membership && actor.role !== "admin") {
+    if (!membership) {
         throw new AppError("You do not have access to this project", 403);
     }
 
@@ -37,30 +39,56 @@ const assertProjectAccess = async (projectId, actor) => {
 };
 
 /**
- * Verifies the actor is the project's team_head (or platform admin).
+ * Verifies the actor holds the project_head role in the target project.
  */
-const assertProjectTeamHead = async (projectId, actor) => {
+const assertProjectHead = async (projectId, actor) => {
     const { project, membership } = await assertProjectAccess(projectId, actor);
 
-    if (actor.role === "admin" || membership?.role === "team_head") {
+    if (membership.role === "project_head") {
         return { project, membership };
     }
 
     throw new AppError(
-        "Only the project team head can perform this action",
+        "Only the project head can perform this action",
         403
     );
 };
 
 /**
- * Returns all Project IDs accessible to a non-admin actor.
+ * Returns all Project IDs the user belongs to via ProjectMember.
  */
 const getAccessibleProjectIds = async (userId) => {
     const memberships = await ProjectMember.find({ userId }).select("projectId");
     return memberships.map((m) => m.projectId);
 };
 
-const createProject = async ({ name, description = "" }, actor) => {
+const createProject = async (
+    { name, description = "", organizationId = null },
+    actor
+) => {
+    let resolvedOrgId = null;
+
+    if (organizationId) {
+        const orgMembership = await OrganizationMember.findOne({
+            organizationId,
+            userId: actor.id
+        });
+        if (!orgMembership) {
+            throw new AppError(
+                "You do not belong to the specified organization",
+                403
+            );
+        }
+        resolvedOrgId = organizationId;
+    } else {
+        const actorOrgMembership = await OrganizationMember.findOne({
+            userId: actor.id
+        });
+        if (actorOrgMembership) {
+            resolvedOrgId = actorOrgMembership.organizationId;
+        }
+    }
+
     const createdProject = await runInOptionalTransaction(async (session) => {
         const opts = session ? { session } : {};
         const [project] = await Project.create(
@@ -68,7 +96,8 @@ const createProject = async ({ name, description = "" }, actor) => {
                 {
                     name,
                     description,
-                    createdBy: actor.id
+                    createdBy: actor.id,
+                    organizationId: resolvedOrgId
                 }
             ],
             opts
@@ -79,7 +108,7 @@ const createProject = async ({ name, description = "" }, actor) => {
                 {
                     projectId: project._id,
                     userId: actor.id,
-                    role: "team_head"
+                    role: "project_head"
                 }
             ],
             opts
@@ -97,16 +126,14 @@ const listProjects = async (actor) => {
         memberships.map((m) => [m.projectId.toString(), m.role])
     );
 
-    const projectFilter =
-        actor.role === "admin"
-            ? {}
-            : { _id: { $in: memberships.map((m) => m.projectId) } };
+    const projectIds = memberships.map((m) => m.projectId);
+    if (projectIds.length === 0) {
+        return [];
+    }
 
-    const projects = await Project.find(projectFilter)
+    const projects = await Project.find({ _id: { $in: projectIds } })
         .sort({ isArchived: 1, createdAt: -1 })
         .populate("createdBy", SAFE_USER_FIELDS);
-
-    const projectIds = projects.map((p) => p._id);
 
     const [memberCounts, incidentCounts] = await Promise.all([
         ProjectMember.aggregate([
@@ -130,9 +157,7 @@ const listProjects = async (actor) => {
         const pid = p._id.toString();
         return {
             ...p.toObject(),
-            myRole:
-                roleByProjectId.get(pid) ||
-                (actor.role === "admin" ? "team_head" : "member"),
+            myRole: roleByProjectId.get(pid) || "member",
             memberCount: memberCountMap.get(pid) || 0,
             incidentCount: incidentCountMap.get(pid) || 0
         };
@@ -172,9 +197,7 @@ const getProjectById = async (projectId, actor) => {
     return {
         project: {
             ...populatedProject.toObject(),
-            myRole:
-                membership?.role ||
-                (actor.role === "admin" ? "team_head" : "member"),
+            myRole: membership.role,
             memberCount: members.length,
             incidentCount
         },
@@ -190,7 +213,7 @@ const getProjectById = async (projectId, actor) => {
 };
 
 const updateProject = async (projectId, payload, actor) => {
-    const { project } = await assertProjectTeamHead(projectId, actor);
+    const { project } = await assertProjectHead(projectId, actor);
 
     if (payload.name === undefined && payload.description === undefined) {
         throw new AppError("No valid project update fields provided", 400);
@@ -208,7 +231,7 @@ const updateProject = async (projectId, payload, actor) => {
 };
 
 const archiveProject = async (projectId, actor) => {
-    const { project } = await assertProjectTeamHead(projectId, actor);
+    const { project } = await assertProjectHead(projectId, actor);
 
     if (project.isArchived) {
         throw new AppError("Project is already archived", 400);
@@ -221,7 +244,7 @@ const archiveProject = async (projectId, actor) => {
 };
 
 const createInvitation = async (projectId, { email, userId }, actor) => {
-    const { project } = await assertProjectTeamHead(projectId, actor);
+    const { project } = await assertProjectHead(projectId, actor);
 
     if (project.isArchived) {
         throw new AppError(
@@ -244,6 +267,25 @@ const createInvitation = async (projectId, { email, userId }, actor) => {
         normalizedEmail = existingUser.email.toLowerCase();
     } else if (normalizedEmail) {
         existingUser = await User.findOne({ email: normalizedEmail });
+    }
+
+    if (project.organizationId) {
+        if (!existingUser) {
+            throw new AppError(
+                "User does not belong to this project's organization",
+                403
+            );
+        }
+        const orgMember = await OrganizationMember.findOne({
+            organizationId: project.organizationId,
+            userId: existingUser._id
+        });
+        if (!orgMember) {
+            throw new AppError(
+                "User does not belong to this project's organization",
+                403
+            );
+        }
     }
 
     if (existingUser) {
@@ -302,7 +344,7 @@ const createInvitation = async (projectId, { email, userId }, actor) => {
 };
 
 const listProjectInvitations = async (projectId, actor) => {
-    await assertProjectTeamHead(projectId, actor);
+    await assertProjectHead(projectId, actor);
 
     const invitations = await ProjectInvitation.find({
         projectId,
@@ -317,7 +359,7 @@ const listProjectInvitations = async (projectId, actor) => {
 };
 
 const revokeInvitation = async (projectId, invitationId, actor) => {
-    await assertProjectTeamHead(projectId, actor);
+    await assertProjectHead(projectId, actor);
 
     const invitation = await ProjectInvitation.findOne({
         _id: invitationId,
@@ -338,7 +380,7 @@ const revokeInvitation = async (projectId, invitationId, actor) => {
 };
 
 const removeProjectMember = async (projectId, targetUserId, actor) => {
-    const { project } = await assertProjectTeamHead(projectId, actor);
+    const { project } = await assertProjectHead(projectId, actor);
 
     if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
         throw new AppError("Invalid userId format", 400);
@@ -353,8 +395,14 @@ const removeProjectMember = async (projectId, targetUserId, actor) => {
         throw new AppError("User is not a member of this project", 404);
     }
 
-    if (membership.role === "team_head") {
-        throw new AppError("Cannot remove the project team head", 400);
+    if (membership.role === "project_head") {
+        const headCount = await ProjectMember.countDocuments({
+            projectId: project._id,
+            role: "project_head"
+        });
+        if (headCount <= 1) {
+            throw new AppError("Cannot remove the final project head", 400);
+        }
     }
 
     await ProjectMember.deleteOne({ _id: membership._id });
@@ -425,6 +473,19 @@ const acceptInvitationToken = async (rawToken, actor) => {
         throw new AppError("Target project is archived or unavailable", 400);
     }
 
+    if (project.organizationId) {
+        const orgMember = await OrganizationMember.findOne({
+            organizationId: project.organizationId,
+            userId: actor.id
+        });
+        if (!orgMember) {
+            throw new AppError(
+                "You do not belong to this project's organization",
+                403
+            );
+        }
+    }
+
     await runInOptionalTransaction(async (session) => {
         const opts = session ? { session } : {};
 
@@ -456,7 +517,7 @@ const acceptInvitationToken = async (rawToken, actor) => {
 };
 
 const getAvailableProjectUsers = async (projectId, queryParams, actor) => {
-    await assertProjectTeamHead(projectId, actor);
+    const { project } = await assertProjectHead(projectId, actor);
 
     const search = queryParams.search?.trim() || "";
     const invitationFilter = queryParams.invitationStatus || "all";
@@ -472,6 +533,14 @@ const getAvailableProjectUsers = async (projectId, queryParams, actor) => {
         _id: { $nin: excludedUserIds },
         isActive: true
     };
+
+    if (project.organizationId) {
+        const orgMembers = await OrganizationMember.find({
+            organizationId: project.organizationId
+        }).select("userId");
+        const orgUserIds = orgMembers.map((m) => m.userId);
+        userFilter._id = { $in: orgUserIds, $nin: excludedUserIds };
+    }
 
     if (search) {
         const regex = new RegExp(escapeRegex(search), "i");
@@ -572,6 +641,19 @@ const respondToProjectInvitationById = async (invitationId, action, actor) => {
         throw new AppError("Target project is archived or unavailable", 400);
     }
 
+    if (project.organizationId) {
+        const orgMember = await OrganizationMember.findOne({
+            organizationId: project.organizationId,
+            userId: actor.id
+        });
+        if (!orgMember) {
+            throw new AppError(
+                "You do not belong to this project's organization",
+                403
+            );
+        }
+    }
+
     if (action === "accept") {
         await runInOptionalTransaction(async (session) => {
             const opts = session ? { session } : {};
@@ -610,7 +692,7 @@ const respondToProjectInvitationById = async (invitationId, action, actor) => {
 
 export {
     assertProjectAccess,
-    assertProjectTeamHead,
+    assertProjectHead,
     getAccessibleProjectIds,
     createProject,
     listProjects,

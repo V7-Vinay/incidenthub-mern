@@ -11,6 +11,9 @@ import ProjectInvitation from "../../src/models/ProjectInvitation.js";
 import Incident from "../../src/models/Incident.js";
 import Activity from "../../src/models/Activity.js";
 import Comment from "../../src/models/Comment.js";
+import Organization from "../../src/models/Organization.js";
+import OrganizationMember from "../../src/models/OrganizationMember.js";
+import { migrateProjectHeadRole } from "../../src/scripts/migrateProjectHeadRole.js";
 import { generateAccessToken } from "../../src/utils/token.utils.js";
 import { getTestDatabaseConfig } from "../helpers/testDbConfig.js";
 
@@ -35,9 +38,11 @@ describe("Project, Membership, Invitation & Project-Scoped Incident APIs", () =>
         await mongoose.connect(testUri, { dbName: testDbName });
         await Promise.all([
             User.init(),
+            Organization.init(),
+            OrganizationMember.init(),
             Project.init(),
             ProjectMember.init(),
-            ProjectInvitation.init(),
+            ProjectInvitation.syncIndexes(),
             Incident.init(),
             Activity.init(),
             Comment.init()
@@ -99,6 +104,14 @@ describe("Project, Membership, Invitation & Project-Scoped Incident APIs", () =>
             await ProjectMember.deleteMany({ projectId: { $in: projectIds } });
             await Project.deleteMany({ _id: { $in: projectIds } });
         }
+        const orgs = await Organization.find({
+            createdBy: { $in: createdUserIds }
+        }).select("_id");
+        if (orgs.length > 0) {
+            const orgIds = orgs.map((o) => o._id);
+            await OrganizationMember.deleteMany({ organizationId: { $in: orgIds } });
+            await Organization.deleteMany({ _id: { $in: orgIds } });
+        }
     });
 
     afterAll(async () => {
@@ -109,7 +122,7 @@ describe("Project, Membership, Invitation & Project-Scoped Incident APIs", () =>
     });
 
     describe("Project CRUD & Access Control", () => {
-        test("creator becomes team_head; only accessible projects are listed; team_head can update and archive", async () => {
+        test("creator becomes project_head; only accessible projects are listed; project_head can update, archive, and cannot remove final project_head", async () => {
             const createRes = await request(app)
                 .post("/api/v1/projects")
                 .set("Authorization", `Bearer ${head1Token}`)
@@ -120,9 +133,15 @@ describe("Project, Membership, Invitation & Project-Scoped Incident APIs", () =>
 
             expect(createRes.status).toBe(201);
             const projectId = createRes.body.data.project._id;
-            expect(createRes.body.data.project.myRole).toBe("team_head");
+            expect(createRes.body.data.project.myRole).toBe("project_head");
             expect(createRes.body.data.members).toHaveLength(1);
-            expect(createRes.body.data.members[0].role).toBe("team_head");
+            expect(createRes.body.data.members[0].role).toBe("project_head");
+
+            // Final project_head cannot remove themselves
+            const removeSelfRes = await request(app)
+                .delete(`/api/v1/projects/${projectId}/members/${head1._id.toString()}`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(removeSelfRes.status).toBe(400);
 
             // Outsider cannot see or access head1's project
             const outsiderList = await request(app)
@@ -358,6 +377,51 @@ describe("Project, Membership, Invitation & Project-Scoped Incident APIs", () =>
             expect(statsA.status).toBe(200);
             expect(statsA.body.data.stats.total).toBe(1);
             expect(statsA.body.data.stats.critical).toBe(1);
+        });
+
+        test("enforces organization membership on project invitations and supports idempotent role migration", async () => {
+            const orgRes = await request(app)
+                .post("/api/v1/organizations")
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ name: "Acme Engineering" });
+            expect(orgRes.status).toBe(201);
+            const orgId = orgRes.body.data.organization._id;
+
+            await request(app)
+                .post(`/api/v1/organizations/${orgId}/members`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ email: member1.email });
+
+            const projRes = await request(app)
+                .post("/api/v1/projects")
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ name: "Org Scoped Project", organizationId: orgId });
+            expect(projRes.status).toBe(201);
+            const projId = projRes.body.data.project._id;
+
+            // Outsider is NOT in the organization -> rejected (403)
+            const nonOrgInvite = await request(app)
+                .post(`/api/v1/projects/${projId}/invitations`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ email: outsider.email });
+            expect(nonOrgInvite.status).toBe(403);
+
+            // member1 IS in the organization -> allowed (201)
+            const orgInvite = await request(app)
+                .post(`/api/v1/projects/${projId}/invitations`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ email: member1.email });
+            expect(orgInvite.status).toBe(201);
+
+            // Migration idempotency check
+            await ProjectMember.collection.updateOne(
+                { projectId: new mongoose.Types.ObjectId(projId), userId: head1._id },
+                { $set: { role: "team_head" } }
+            );
+            const firstRun = await migrateProjectHeadRole();
+            expect(firstRun.modifiedCount).toBe(1);
+            const secondRun = await migrateProjectHeadRole();
+            expect(secondRun.modifiedCount).toBe(0);
         });
     });
 });

@@ -8,7 +8,7 @@ import AppError from "../utils/AppError.js";
 import { runInOptionalTransaction } from "../utils/transaction.utils.js";
 import {
     assertProjectAccess,
-    assertProjectTeamHead,
+    assertProjectHead,
     getAccessibleProjectIds
 } from "./project.service.js";
 
@@ -56,28 +56,6 @@ const validateEngineerAssignee = async (userId, projectId) => {
     return user;
 };
 
-/**
- * Enforces incident modification permissions within a project:
- * Platform admins, the project's team_head, or the incident's reporter/assignee can update.
- */
-const assertIncidentModifyAccess = (incident, actor, membership) => {
-    if (actor.role === "admin" || membership?.role === "team_head") {
-        return;
-    }
-
-    const isReporter = incident.reportedBy.toString() === actor.id;
-    const isAssignee =
-        Boolean(incident.assignedTo) &&
-        incident.assignedTo.toString() === actor.id;
-
-    if (!isReporter && !isAssignee) {
-        throw new AppError(
-            "You do not have permission to modify this incident",
-            403
-        );
-    }
-};
-
 const applyStatusTransition = (incident, newStatus) => {
     const previousStatus = incident.status;
 
@@ -121,7 +99,10 @@ const applyStatusTransition = (incident, newStatus) => {
 };
 
 const createIncident = async (payload, actor) => {
-    const { project } = await assertProjectAccess(payload.projectId, actor);
+    const { project, membership } = await assertProjectAccess(
+        payload.projectId,
+        actor
+    );
 
     if (project.isArchived) {
         throw new AppError(
@@ -130,8 +111,16 @@ const createIncident = async (payload, actor) => {
         );
     }
 
+    const isProjectHead = membership?.role === "project_head";
+
     let assignee = null;
     if (payload.assignedTo) {
+        if (!isProjectHead) {
+            throw new AppError(
+                "Only the project head can assign incidents",
+                403
+            );
+        }
         assignee = await validateEngineerAssignee(
             payload.assignedTo,
             project._id
@@ -180,7 +169,7 @@ const listIncidents = async (queryParams, actor) => {
     if (queryParams.projectId) {
         await assertProjectAccess(queryParams.projectId, actor);
         filter.projectId = queryParams.projectId;
-    } else if (actor.role !== "admin") {
+    } else {
         const accessibleIds = await getAccessibleProjectIds(actor.id);
         filter.projectId = { $in: accessibleIds };
     }
@@ -262,8 +251,7 @@ const updateIncident = async (incidentId, payload, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    const { membership } = await assertProjectAccess(incident.projectId, actor);
-    assertIncidentModifyAccess(incident, actor, membership);
+    await assertProjectAccess(incident.projectId, actor);
 
     const editableFields = [
         "title",
@@ -342,7 +330,7 @@ const deleteIncident = async (incidentId, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    await assertProjectTeamHead(incident.projectId, actor);
+    await assertProjectHead(incident.projectId, actor);
 
     await runInOptionalTransaction(async (session) => {
         const opts = session ? { session } : {};
@@ -358,7 +346,7 @@ const assignIncident = async (incidentId, assignedTo, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    await assertProjectTeamHead(incident.projectId, actor);
+    await assertProjectHead(incident.projectId, actor);
 
     const previousAssignee = incident.assignedTo
         ? incident.assignedTo.toString()
@@ -524,15 +512,12 @@ const getIncidentStats = async (queryParams, actor) => {
     if (queryParams?.projectId) {
         await assertProjectAccess(queryParams.projectId, actor);
         matchFilter.projectId = new mongoose.Types.ObjectId(queryParams.projectId);
-    } else if (actor.role !== "admin") {
+    } else {
         const accessibleIds = await getAccessibleProjectIds(actor.id);
         matchFilter.projectId = { $in: accessibleIds };
     }
 
-    const pipeline = [];
-    if (Object.keys(matchFilter).length > 0) {
-        pipeline.push({ $match: matchFilter });
-    }
+    const pipeline = [{ $match: matchFilter }];
     pipeline.push({
         $facet: {
             total: [{ $count: "count" }],

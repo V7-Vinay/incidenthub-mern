@@ -7,7 +7,6 @@ import {
   Trash2,
   UserCheck
 } from "lucide-react";
-import { useAuth } from "../context/AuthContext.jsx";
 import {
   addIncidentCommentRequest,
   assignIncidentRequest,
@@ -39,7 +38,6 @@ const ALLOWED_TRANSITIONS = {
 const IncidentDetailsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, isAdmin } = useAuth();
   const { selectedProject } = useProjects();
 
   const [incident, setIncident] = useState(null);
@@ -103,9 +101,8 @@ const IncidentDetailsPage = () => {
   }, [loadDetails]);
 
   const isProjectHead =
-    isAdmin ||
-    (selectedProject?._id === (incident?.projectId?._id || incident?.projectId) &&
-      selectedProject?.myRole === "team_head");
+    selectedProject?._id === (incident?.projectId?._id || incident?.projectId) &&
+    selectedProject?.myRole === "project_head";
 
   useEffect(() => {
     const projectId = incident?.projectId?._id || incident?.projectId;
@@ -140,10 +137,7 @@ const IncidentDetailsPage = () => {
     );
   }
 
-  const canModify =
-    isProjectHead ||
-    incident.reportedBy?._id === user?.id ||
-    incident.assignedTo?._id === user?.id;
+  const canModify = true;
 
   const allowedNextStatuses = ALLOWED_TRANSITIONS[incident.status] || [];
 

@@ -23,6 +23,12 @@ const projectSchema = new mongoose.Schema(
             required: true
         },
 
+        organizationId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Organization",
+            default: null
+        },
+
         isArchived: {
             type: Boolean,
             default: false

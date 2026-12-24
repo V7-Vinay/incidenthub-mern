@@ -25,13 +25,6 @@ const router = express.Router();
 
 router.use(authenticate);
 
-router.get(
-    "/:id/available-users",
-    availableProjectUsersValidator,
-    validateRequest,
-    getAvailableProjectUsers
-);
-
 router.post("/", createProjectValidator, validateRequest, createProject);
 router.get("/", listProjects);
 router.get("/:id", validateObjectIdParam("id"), validateRequest, getProjectById);

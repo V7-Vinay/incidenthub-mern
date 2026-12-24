@@ -49,7 +49,7 @@ const projectInvitationSchema = new mongoose.Schema(
 );
 
 projectInvitationSchema.index({ projectId: 1, email: 1, status: 1 });
-projectInvitationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+projectInvitationSchema.index({ expiresAt: 1 });
 
 const ProjectInvitation = mongoose.model(
     "ProjectInvitation",

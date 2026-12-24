@@ -191,7 +191,7 @@ const DashboardPage = () => {
             <p className="text-xs text-[#A3A3AD]">
               Active project:{" "}
               <strong className="text-[#F5F5F7]">{selectedProject.name}</strong>{" "}
-              ({selectedProject.myRole === "team_head" ? "Team Head" : "Member"})
+              ({selectedProject.myRole === "project_head" ? "Project Head" : "Member"})
             </p>
           )}
 

@@ -136,3 +136,12 @@ Application-level validation and business rules provide additional protection.
 The database architecture separates authentication data, incident information, investigation discussions, and historical activities into independent collections.
 
 This design supports maintainability, structured querying, and future expansion of IncidentHub.
+
+
+## 5. Project, Organization & Invitation Collections (Phase 6 Enhancement)
+
+- **Organizations & OrganizationMembers**: Normalized organization membership (`organizationId`, `userId`, `role: "admin" | "member"`, unique `(organizationId, userId)`).
+- **Projects**: `name`, `description`, `createdBy`, `organizationId`, `isArchived`.
+- **ProjectMembers**: Normalized project membership (`projectId`, `userId`, `role: "project_head" | "member"`, unique `(projectId, userId)`).
+- **ProjectInvitations**: Hashed invitation tokens (`tokenHash`), `email`, `expiresAt` (indexed without TTL deletion to preserve invitation history), `status` (`pending | accepted | declined | revoked | expired`).
+- **Incidents (`projectId`)**: Every incident belongs to a `Project` via required `projectId` with compound indexes on `(projectId, status, severity, createdAt)` and `(projectId, assignedTo)`.

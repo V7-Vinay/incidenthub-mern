@@ -35,7 +35,7 @@ import { formatDateTime, getInitials } from "../utils/formatters.js";
 const ProjectDetailsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, isAdmin } = useAuth();
+  const { user } = useAuth();
   const { selectProject, refreshProjects } = useProjects();
 
   const [details, setDetails] = useState(null);
@@ -67,7 +67,7 @@ const ProjectDetailsPage = () => {
         description: data.project.description || ""
       });
 
-      const isHead = data.project.myRole === "team_head" || isAdmin;
+      const isHead = data.project.myRole === "project_head";
       if (isHead) {
         const [invRes, availRes] = await Promise.all([
           getProjectInvitationsRequest(id),
@@ -81,7 +81,7 @@ const ProjectDetailsPage = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [id, isAdmin]);
+  }, [id]);
 
   useEffect(() => {
     let active = true;
@@ -110,7 +110,7 @@ const ProjectDetailsPage = () => {
   }
 
   const { project, members, recentIncidents, recentActivity } = details;
-  const isHead = project.myRole === "team_head" || isAdmin;
+  const isHead = project.myRole === "project_head";
 
   const handleUpdateProject = async (e) => {
     e.preventDefault();
@@ -339,9 +339,9 @@ const ProjectDetailsPage = () => {
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#202027] px-2.5 py-0.5 text-[11px] capitalize text-[#F5F5F7]">
                     <Shield className="h-3 w-3 text-[#3B5BFF]" />
-                    {m.role === "team_head" ? "Team Head" : "Member"}
+                    {m.role === "project_head" ? "Project Head" : "Member"}
                   </span>
-                  {isHead && m.role !== "team_head" && (
+                  {isHead && m.role !== "project_head" && (
                     <button
                       type="button"
                       disabled={isBusy}

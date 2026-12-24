@@ -36,7 +36,7 @@ import EmptyState from "../components/common/EmptyState.jsx";
 import { formatDateTime, getInitials } from "../utils/formatters.js";
 
 const TeamPage = () => {
-  const { user, isAdmin } = useAuth();
+  const { user } = useAuth();
   const {
     selectedProjectId,
     projects,
@@ -104,7 +104,7 @@ const TeamPage = () => {
       const data = projRes.data;
       setDetails(data);
 
-      const isHead = data?.project?.myRole === "team_head" || isAdmin;
+      const isHead = data?.project?.myRole === "project_head";
       if (isHead) {
         const [invRes] = await Promise.all([
           getProjectInvitationsRequest(selectedProjectId),
@@ -120,7 +120,7 @@ const TeamPage = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedProjectId, isAdmin, loadDirectory]);
+  }, [selectedProjectId, loadDirectory]);
 
   useEffect(() => {
     let active = true;
@@ -206,8 +206,8 @@ const TeamPage = () => {
           </div>
           <p className="mt-1 text-xs text-[#A3A3AD]">
             {details
-              ? details.project.myRole === "team_head" || isAdmin
-                ? `You are the Team Head of ${details.project.name}. Invite registered users directly.`
+              ? details.project.myRole === "project_head"
+                ? `You are the Project Head of ${details.project.name}. Invite members directly.`
                 : `Viewing team members for ${details.project.name}.`
               : "Create a project or accept an invitation below."}
           </p>
@@ -216,8 +216,8 @@ const TeamPage = () => {
         {details && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#202027] px-3.5 py-1.5 text-xs text-[#F5F5F7]">
             <Shield className="h-3.5 w-3.5 text-[#3B5BFF]" />
-            {details.project.myRole === "team_head" || isAdmin
-              ? "Team Head"
+            {details.project.myRole === "project_head"
+              ? "Project Head"
               : "Project Member"}
           </span>
         )}
@@ -301,8 +301,10 @@ const TeamPage = () => {
         <>
           {(() => {
             const { project, members } = details;
-            const isHead = project.myRole === "team_head" || isAdmin;
-            const teamHeadMember = members.find((m) => m.role === "team_head");
+            const isHead = project.myRole === "project_head";
+            const projectHeadMember = members.find(
+              (m) => m.role === "project_head"
+            );
 
             return (
               <>
@@ -319,12 +321,12 @@ const TeamPage = () => {
                       </p>
                     </div>
                     <div className="rounded-2xl bg-[#292933]/70 p-4">
-                      <span className="text-xs text-[#A3A3AD]">Team Head</span>
+                      <span className="text-xs text-[#A3A3AD]">Project Head</span>
                       <p className="mt-1 text-sm font-semibold text-[#F5F5F7]">
-                        {teamHeadMember?.user?.name || project.createdBy?.name}
+                        {projectHeadMember?.user?.name || project.createdBy?.name}
                       </p>
                       <p className="text-xs text-[#A3A3AD]">
-                        {teamHeadMember?.user?.email || project.createdBy?.email}
+                        {projectHeadMember?.user?.email || project.createdBy?.email}
                       </p>
                     </div>
                     <div className="rounded-2xl bg-[#292933]/70 p-4">
@@ -363,12 +365,12 @@ const TeamPage = () => {
                               {m.user?.email}
                             </p>
                             <span className="mt-1 inline-block rounded-full bg-[#202027] px-2 py-0.5 text-[10px] capitalize text-[#A3A3AD]">
-                              {m.role === "team_head" ? "Team Head" : "Member"}
+                              {m.role === "project_head" ? "Project Head" : "Member"}
                             </span>
                           </div>
                         </div>
 
-                        {isHead && m.role !== "team_head" && (
+                        {isHead && m.role !== "project_head" && (
                           <button
                             type="button"
                             disabled={busyId === m.user._id}

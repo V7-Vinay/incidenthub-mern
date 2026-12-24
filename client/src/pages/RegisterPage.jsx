@@ -19,7 +19,6 @@ const RegisterPage = () => {
   const navigate = useNavigate();
 
   const [form, setForm] = useState({ name: "", email: "", password: "" });
-  const [accountType, setAccountType] = useState("engineer");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -52,14 +51,11 @@ const RegisterPage = () => {
 
     setIsSubmitting(true);
     try {
-      await register(
-        {
-          name: form.name.trim(),
-          email: form.email.trim(),
-          password: form.password
-        },
-        accountType === "team_head"
-      );
+      await register({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        password: form.password
+      });
       setSuccessMsg("Account created! Signing you in...");
       await login({
         email: form.email.trim(),
@@ -110,36 +106,6 @@ const RegisterPage = () => {
         )}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <div>
-            <span className="mb-1.5 block text-xs font-medium text-[#A3A3AD]">
-              Account role
-            </span>
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-[#202027] p-1">
-              <button
-                type="button"
-                onClick={() => setAccountType("engineer")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  accountType === "engineer"
-                    ? "bg-[#3B5BFF] text-white"
-                    : "text-[#A3A3AD] hover:text-[#F5F5F7]"
-                }`}
-              >
-                Team Member
-              </button>
-              <button
-                type="button"
-                onClick={() => setAccountType("team_head")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  accountType === "team_head"
-                    ? "bg-[#3B5BFF] text-white"
-                    : "text-[#A3A3AD] hover:text-[#F5F5F7]"
-                }`}
-              >
-                Team Head
-              </button>
-            </div>
-          </div>
-
           <div>
             <label
               htmlFor="reg-name"
