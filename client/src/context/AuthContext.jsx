@@ -7,6 +7,7 @@ import {
   useState
 } from "react";
 import {
+  broadcastLogout,
   setAccessToken,
   setUnauthorizedHandler
 } from "../api/axios.js";
@@ -87,6 +88,7 @@ export const AuthProvider = ({ children }) => {
     try {
       await logoutRequest();
     } finally {
+      broadcastLogout();
       clearSession();
     }
   }, [clearSession]);

@@ -13,7 +13,7 @@ const ProjectSelector = ({ className = "" }) => {
         aria-label="Select active project"
         value={selectedProjectId}
         onChange={(e) => selectProject(e.target.value)}
-        className="appearance-none rounded-xl border border-white/[0.08] bg-[#202027] py-1.5 pr-8 pl-8 text-xs font-medium text-[#F5F5F7] transition hover:border-white/[0.16] focus:border-[#3B5BFF] focus:outline-none"
+        className="max-w-[220px] appearance-none truncate rounded-xl border border-white/[0.08] bg-[#202027] py-1.5 pr-8 pl-8 text-xs font-medium text-[#F5F5F7] transition hover:border-white/[0.16] focus:border-[#3B5BFF] focus:outline-none sm:max-w-xs"
       >
         {projects.map((p) => (
           <option key={p._id} value={p._id} className="bg-[#202027]">

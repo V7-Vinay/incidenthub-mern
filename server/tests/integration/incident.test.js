@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll, afterEach } from "@jest/globals";
+import { jest, describe, test, expect, beforeAll, afterAll, afterEach } from "@jest/globals";
 import request from "supertest";
 import mongoose from "mongoose";
 import dotenv from "dotenv";
@@ -506,6 +506,24 @@ describe("Phase 4 Incident Management APIs", () => {
                 resolved: 1,
                 critical: 1
             });
+        });
+
+        test("propagates secondary Activity write failures in createIncident", async () => {
+            const spy = jest
+                .spyOn(Activity, "create")
+                .mockRejectedValueOnce(new Error("Simulated activity write failure"));
+
+            try {
+                const res = await request(app)
+                    .post("/api/v1/incidents")
+                    .set("Authorization", `Bearer ${engineer1Token}`)
+                    .send(samplePayload({ title: "Transaction Failure Test" }));
+
+                expect(res.status).toBe(500);
+                expect(res.body.success).toBe(false);
+            } finally {
+                spy.mockRestore();
+            }
         });
     });
 });

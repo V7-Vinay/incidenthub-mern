@@ -127,30 +127,46 @@ const createIncident = async (payload, actor) => {
         );
     }
 
-    const incident = await Incident.create({
-        projectId: project._id,
-        title: payload.title,
-        description: payload.description,
-        severity: payload.severity,
-        category: payload.category,
-        affectedService: payload.affectedService,
-        status: "open",
-        reportedBy: actor.id,
-        assignedTo: assignee ? assignee._id : null,
-        resolvedAt: null
-    });
+    const incident = await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
 
-    await Activity.create({
-        incidentId: incident._id,
-        performedBy: actor.id,
-        action: "INCIDENT_CREATED",
-        description: `Incident created with severity '${incident.severity}'`,
-        metadata: {
-            projectId: project._id.toString(),
-            severity: incident.severity,
-            category: incident.category,
-            ...(assignee ? { assignedTo: assignee._id.toString() } : {})
-        }
+        const [createdIncident] = await Incident.create(
+            [
+                {
+                    projectId: project._id,
+                    title: payload.title,
+                    description: payload.description,
+                    severity: payload.severity,
+                    category: payload.category,
+                    affectedService: payload.affectedService,
+                    status: "open",
+                    reportedBy: actor.id,
+                    assignedTo: assignee ? assignee._id : null,
+                    resolvedAt: null
+                }
+            ],
+            opts
+        );
+
+        await Activity.create(
+            [
+                {
+                    incidentId: createdIncident._id,
+                    performedBy: actor.id,
+                    action: "INCIDENT_CREATED",
+                    description: `Incident created with severity '${createdIncident.severity}'`,
+                    metadata: {
+                        projectId: project._id.toString(),
+                        severity: createdIncident.severity,
+                        category: createdIncident.category,
+                        ...(assignee ? { assignedTo: assignee._id.toString() } : {})
+                    }
+                }
+            ],
+            opts
+        );
+
+        return createdIncident;
     });
 
     return Incident.findById(incident._id)
@@ -251,7 +267,10 @@ const updateIncident = async (incidentId, payload, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    await assertProjectAccess(incident.projectId, actor);
+    const { project } = await assertProjectAccess(incident.projectId, actor);
+    if (project.isArchived) {
+        throw new AppError("Cannot modify incidents in an archived project", 400);
+    }
 
     const editableFields = [
         "title",
@@ -312,11 +331,14 @@ const updateIncident = async (incidentId, payload, actor) => {
         });
     }
 
-    await incident.save();
+    await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        await incident.save(opts);
 
-    if (activitiesToCreate.length > 0) {
-        await Activity.insertMany(activitiesToCreate);
-    }
+        if (activitiesToCreate.length > 0) {
+            await Activity.insertMany(activitiesToCreate, opts);
+        }
+    });
 
     return Incident.findById(incident._id)
         .populate("projectId", "name isArchived")
@@ -330,7 +352,10 @@ const deleteIncident = async (incidentId, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    await assertProjectHead(incident.projectId, actor);
+    const { project } = await assertProjectHead(incident.projectId, actor);
+    if (project.isArchived) {
+        throw new AppError("Cannot modify incidents in an archived project", 400);
+    }
 
     await runInOptionalTransaction(async (session) => {
         const opts = session ? { session } : {};
@@ -346,7 +371,10 @@ const assignIncident = async (incidentId, assignedTo, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    await assertProjectHead(incident.projectId, actor);
+    const { project } = await assertProjectHead(incident.projectId, actor);
+    if (project.isArchived) {
+        throw new AppError("Cannot modify incidents in an archived project", 400);
+    }
 
     const previousAssignee = incident.assignedTo
         ? incident.assignedTo.toString()
@@ -354,14 +382,22 @@ const assignIncident = async (incidentId, assignedTo, actor) => {
 
     if (assignedTo === null || assignedTo === "") {
         incident.assignedTo = null;
-        await incident.save();
+        await runInOptionalTransaction(async (session) => {
+            const opts = session ? { session } : {};
+            await incident.save(opts);
 
-        await Activity.create({
-            incidentId: incident._id,
-            performedBy: actor.id,
-            action: "ENGINEER_ASSIGNED",
-            description: "Incident unassigned",
-            metadata: { from: previousAssignee, to: null }
+            await Activity.create(
+                [
+                    {
+                        incidentId: incident._id,
+                        performedBy: actor.id,
+                        action: "ENGINEER_ASSIGNED",
+                        description: "Incident unassigned",
+                        metadata: { from: previousAssignee, to: null }
+                    }
+                ],
+                opts
+            );
         });
     } else {
         const engineer = await validateEngineerAssignee(
@@ -369,17 +405,25 @@ const assignIncident = async (incidentId, assignedTo, actor) => {
             incident.projectId
         );
         incident.assignedTo = engineer._id;
-        await incident.save();
+        await runInOptionalTransaction(async (session) => {
+            const opts = session ? { session } : {};
+            await incident.save(opts);
 
-        await Activity.create({
-            incidentId: incident._id,
-            performedBy: actor.id,
-            action: "ENGINEER_ASSIGNED",
-            description: `Assigned to engineer ${engineer.name}`,
-            metadata: {
-                from: previousAssignee,
-                to: engineer._id.toString()
-            }
+            await Activity.create(
+                [
+                    {
+                        incidentId: incident._id,
+                        performedBy: actor.id,
+                        action: "ENGINEER_ASSIGNED",
+                        description: `Assigned to engineer ${engineer.name}`,
+                        metadata: {
+                            from: previousAssignee,
+                            to: engineer._id.toString()
+                        }
+                    }
+                ],
+                opts
+            );
         });
     }
 
@@ -395,20 +439,31 @@ const updateIncidentStatus = async (incidentId, newStatus, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    await assertProjectAccess(incident.projectId, actor);
+    const { project } = await assertProjectAccess(incident.projectId, actor);
+    if (project.isArchived) {
+        throw new AppError("Cannot modify incidents in an archived project", 400);
+    }
 
     const transition = applyStatusTransition(incident, newStatus);
-    await incident.save();
+    await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        await incident.save(opts);
 
-    await Activity.create({
-        incidentId: incident._id,
-        performedBy: actor.id,
-        action: transition.action,
-        description: `Status changed from '${transition.previousStatus}' to '${transition.newStatus}'`,
-        metadata: {
-            from: transition.previousStatus,
-            to: transition.newStatus
-        }
+        await Activity.create(
+            [
+                {
+                    incidentId: incident._id,
+                    performedBy: actor.id,
+                    action: transition.action,
+                    description: `Status changed from '${transition.previousStatus}' to '${transition.newStatus}'`,
+                    metadata: {
+                        from: transition.previousStatus,
+                        to: transition.newStatus
+                    }
+                }
+            ],
+            opts
+        );
     });
 
     return Incident.findById(incident._id)
@@ -423,20 +478,39 @@ const addComment = async (incidentId, content, actor) => {
         throw new AppError("Incident not found", 404);
     }
 
-    await assertProjectAccess(incident.projectId, actor);
+    const { project } = await assertProjectAccess(incident.projectId, actor);
+    if (project.isArchived) {
+        throw new AppError("Cannot modify incidents in an archived project", 400);
+    }
 
-    const comment = await Comment.create({
-        incidentId: incident._id,
-        userId: actor.id,
-        content
-    });
+    const comment = await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
 
-    await Activity.create({
-        incidentId: incident._id,
-        performedBy: actor.id,
-        action: "COMMENT_ADDED",
-        description: "Added a comment",
-        metadata: { commentId: comment._id.toString() }
+        const [createdComment] = await Comment.create(
+            [
+                {
+                    incidentId: incident._id,
+                    userId: actor.id,
+                    content
+                }
+            ],
+            opts
+        );
+
+        await Activity.create(
+            [
+                {
+                    incidentId: incident._id,
+                    performedBy: actor.id,
+                    action: "COMMENT_ADDED",
+                    description: "Added a comment",
+                    metadata: { commentId: createdComment._id.toString() }
+                }
+            ],
+            opts
+        );
+
+        return createdComment;
     });
 
     return Comment.findById(comment._id).populate("userId", SAFE_USER_FIELDS);

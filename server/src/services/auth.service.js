@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import User from "../models/User.js";
 import RefreshTokenSession from "../models/RefreshTokenSession.js";
 import AppError from "../utils/AppError.js";
+import { runInOptionalTransaction } from "../utils/transaction.utils.js";
 import {
     generateAccessToken,
     generateRefreshToken,
@@ -123,33 +124,14 @@ const refreshUserSession = async (rawRefreshToken) => {
     }
 
     const tokenHash = hashToken(rawRefreshToken);
-    const session = await RefreshTokenSession.findOne({ tokenHash });
+    const now = new Date();
 
-    if (!session) {
-        throw new AppError("Invalid refresh token session", 401);
-    }
-
-    if (session.isRevoked) {
-        // Reuse detected: revoke all active sessions for this user
-        await RefreshTokenSession.updateMany(
-            { userId: session.userId, isRevoked: false },
-            { isRevoked: true, revokedAt: new Date() }
-        );
-        throw new AppError("Refresh token has been revoked", 401);
-    }
-
-    if (session.expiresAt <= new Date()) {
-        session.isRevoked = true;
-        session.revokedAt = new Date();
-        await session.save();
-        throw new AppError("Refresh token has expired", 401);
-    }
-
-    const user = await User.findById(session.userId);
+    const user = await User.findById(decoded.sub);
     if (!user || !user.isActive) {
-        session.isRevoked = true;
-        session.revokedAt = new Date();
-        await session.save();
+        await RefreshTokenSession.findOneAndUpdate(
+            { tokenHash, isRevoked: false },
+            { $set: { isRevoked: true, revokedAt: now } }
+        );
         throw new AppError("User account is inactive or unavailable", 401);
     }
 
@@ -157,16 +139,72 @@ const refreshUserSession = async (rawRefreshToken) => {
     const newRefresh = generateRefreshToken(user);
     const newTokenHash = hashToken(newRefresh.token);
 
-    session.isRevoked = true;
-    session.revokedAt = new Date();
-    session.replacedByTokenHash = newTokenHash;
-    await session.save();
+    const claimedSession = await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
 
-    await RefreshTokenSession.create({
-        userId: user._id,
-        tokenHash: newTokenHash,
-        expiresAt: newRefresh.expiresAt
+        const claimed = await RefreshTokenSession.findOneAndUpdate(
+            {
+                tokenHash,
+                isRevoked: false,
+                expiresAt: { $gt: now }
+            },
+            {
+                $set: {
+                    isRevoked: true,
+                    revokedAt: now,
+                    replacedByTokenHash: newTokenHash
+                }
+            },
+            {
+                returnDocument: "before",
+                ...opts
+            }
+        );
+
+        if (!claimed) {
+            return null;
+        }
+
+        await RefreshTokenSession.create(
+            [
+                {
+                    userId: user._id,
+                    tokenHash: newTokenHash,
+                    expiresAt: newRefresh.expiresAt
+                }
+            ],
+            opts
+        );
+
+        return claimed;
     });
+
+    if (!claimedSession) {
+        const existingSession = await RefreshTokenSession.findOne({ tokenHash });
+
+        if (!existingSession) {
+            throw new AppError("Invalid refresh token session", 401);
+        }
+
+        if (existingSession.isRevoked) {
+            // Reuse detected: revoke all active sessions for this user outside any rolled-back txn
+            await RefreshTokenSession.updateMany(
+                { userId: existingSession.userId, isRevoked: false },
+                { $set: { isRevoked: true, revokedAt: new Date() } }
+            );
+            throw new AppError("Refresh token has been revoked", 401);
+        }
+
+        if (existingSession.expiresAt <= now) {
+            await RefreshTokenSession.findOneAndUpdate(
+                { _id: existingSession._id, isRevoked: false },
+                { $set: { isRevoked: true, revokedAt: new Date() } }
+            );
+            throw new AppError("Refresh token has expired", 401);
+        }
+
+        throw new AppError("Invalid refresh token session", 401);
+    }
 
     return {
         user: sanitizeUser(user),
@@ -177,7 +215,7 @@ const refreshUserSession = async (rawRefreshToken) => {
 };
 
 /**
- * Revokes the refresh token session if present. Safe for repeated calls.
+ * Revokes the refresh token session atomically if present. Safe for repeated calls.
  */
 const logoutUser = async (rawRefreshToken) => {
     if (!rawRefreshToken) {
@@ -185,13 +223,10 @@ const logoutUser = async (rawRefreshToken) => {
     }
 
     const tokenHash = hashToken(rawRefreshToken);
-    const session = await RefreshTokenSession.findOne({ tokenHash });
-
-    if (session && !session.isRevoked) {
-        session.isRevoked = true;
-        session.revokedAt = new Date();
-        await session.save();
-    }
+    await RefreshTokenSession.findOneAndUpdate(
+        { tokenHash, isRevoked: false },
+        { $set: { isRevoked: true, revokedAt: new Date() } }
+    );
 };
 
 export {

@@ -405,7 +405,47 @@ const removeProjectMember = async (projectId, targetUserId, actor) => {
         }
     }
 
-    await ProjectMember.deleteOne({ _id: membership._id });
+    await runInOptionalTransaction(async (session) => {
+        const opts = session ? { session } : {};
+
+        const activeIncidents = await Incident.find(
+            {
+                projectId: project._id,
+                assignedTo: targetUserId,
+                status: { $in: ["open", "in_progress"] }
+            },
+            "_id",
+            opts
+        );
+
+        if (activeIncidents.length > 0) {
+            const activeIds = activeIncidents.map((inc) => inc._id);
+
+            await Incident.updateMany(
+                { _id: { $in: activeIds } },
+                { $set: { assignedTo: null } },
+                opts
+            );
+
+            await Activity.insertMany(
+                activeIds.map((incidentId) => ({
+                    incidentId,
+                    performedBy: actor.id,
+                    action: "ENGINEER_ASSIGNED",
+                    description: "Unassigned because member was removed from project",
+                    metadata: {
+                        projectId: project._id.toString(),
+                        from: targetUserId.toString(),
+                        to: null,
+                        reason: "member_removed"
+                    }
+                })),
+                opts
+            );
+        }
+
+        await ProjectMember.deleteOne({ _id: membership._id }, opts);
+    });
 };
 
 const validateInvitationToken = async (rawToken) => {
@@ -489,6 +529,16 @@ const acceptInvitationToken = async (rawToken, actor) => {
     await runInOptionalTransaction(async (session) => {
         const opts = session ? { session } : {};
 
+        const claimedInvitation = await ProjectInvitation.findOneAndUpdate(
+            { _id: invitation._id, status: "pending" },
+            { $set: { status: "accepted", respondedAt: new Date() } },
+            { returnDocument: "after", ...opts }
+        );
+
+        if (!claimedInvitation) {
+            throw new AppError("Invitation has already been processed", 400);
+        }
+
         const existingMember = await ProjectMember.findOne(
             { projectId: project._id, userId: actor.id },
             null,
@@ -507,10 +557,6 @@ const acceptInvitationToken = async (rawToken, actor) => {
                 opts
             );
         }
-
-        invitation.status = "accepted";
-        invitation.respondedAt = new Date();
-        await invitation.save(opts);
     });
 
     return getProjectById(project._id, actor);
@@ -654,9 +700,21 @@ const respondToProjectInvitationById = async (invitationId, action, actor) => {
         }
     }
 
+    let finalStatus;
     if (action === "accept") {
         await runInOptionalTransaction(async (session) => {
             const opts = session ? { session } : {};
+
+            const claimedInvitation = await ProjectInvitation.findOneAndUpdate(
+                { _id: invitation._id, status: "pending" },
+                { $set: { status: "accepted", respondedAt: new Date() } },
+                { returnDocument: "after", ...opts }
+            );
+
+            if (!claimedInvitation) {
+                throw new AppError("Invitation has already been processed", 400);
+            }
+
             const existing = await ProjectMember.findOne(
                 { projectId: project._id, userId: actor.id },
                 null,
@@ -674,18 +732,22 @@ const respondToProjectInvitationById = async (invitationId, action, actor) => {
                     opts
                 );
             }
-            invitation.status = "accepted";
-            invitation.respondedAt = new Date();
-            await invitation.save(opts);
+            finalStatus = claimedInvitation.status;
         });
     } else {
-        invitation.status = "declined";
-        invitation.respondedAt = new Date();
-        await invitation.save();
+        const claimedInvitation = await ProjectInvitation.findOneAndUpdate(
+            { _id: invitation._id, status: "pending" },
+            { $set: { status: "declined", respondedAt: new Date() } },
+            { returnDocument: "after" }
+        );
+        if (!claimedInvitation) {
+            throw new AppError("Invitation has already been processed", 400);
+        }
+        finalStatus = claimedInvitation.status;
     }
 
     return {
-        status: invitation.status,
+        status: finalStatus,
         projectId: project._id.toString()
     };
 };

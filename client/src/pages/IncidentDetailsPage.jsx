@@ -38,7 +38,7 @@ const ALLOWED_TRANSITIONS = {
 const IncidentDetailsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { selectedProject } = useProjects();
+  const { projects } = useProjects();
 
   const [incident, setIncident] = useState(null);
   const [comments, setComments] = useState([]);
@@ -100,9 +100,10 @@ const IncidentDetailsPage = () => {
     };
   }, [loadDetails]);
 
-  const isProjectHead =
-    selectedProject?._id === (incident?.projectId?._id || incident?.projectId) &&
-    selectedProject?.myRole === "project_head";
+  const incidentProjectId = incident?.projectId?._id || incident?.projectId;
+  const incidentProject = projects.find((p) => p._id === incidentProjectId);
+  const isProjectHead = incidentProject?.myRole === "project_head";
+  const isProjectArchived = Boolean(incident?.projectId?.isArchived);
 
   useEffect(() => {
     const projectId = incident?.projectId?._id || incident?.projectId;
@@ -137,7 +138,7 @@ const IncidentDetailsPage = () => {
     );
   }
 
-  const canModify = true;
+  const canModify = !isProjectArchived;
 
   const allowedNextStatuses = ALLOWED_TRANSITIONS[incident.status] || [];
 
@@ -235,7 +236,7 @@ const IncidentDetailsPage = () => {
               {isEditing ? "Cancel Edit" : "Edit Incident"}
             </button>
           )}
-          {isProjectHead && (
+          {isProjectHead && !isProjectArchived && (
             <button
               type="button"
               disabled={isBusy}
@@ -386,39 +387,42 @@ const IncidentDetailsPage = () => {
               comments={comments}
               onAddComment={handleAddComment}
               isSubmitting={isBusy}
+              readOnly={isProjectArchived}
             />
           </div>
         </div>
 
         <div className="space-y-5 lg:col-span-4">
-          <div className="rounded-3xl border border-white/[0.06] bg-[#202027] p-5">
-            <h2 className="text-sm font-semibold text-[#F5F5F7]">
-              Status Transition
-            </h2>
-            <p className="mt-1 text-xs text-[#A3A3AD]">
-              Move this incident to an allowed next state.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {allowedNextStatuses.map((target) => (
-                <button
-                  key={target}
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => handleStatusChange(target)}
-                  className="rounded-xl border border-white/[0.08] bg-[#292933] px-3 py-1.5 text-xs font-medium capitalize text-[#F5F5F7] transition hover:border-[#3B5BFF] hover:bg-[#3B5BFF]/20 disabled:opacity-50"
-                >
-                  {target.replace("_", " ")}
-                </button>
-              ))}
-            </div>
-            {incident.resolvedAt && (
-              <p className="mt-3 text-[11px] text-[#22C55E]">
-                Resolved at: {formatDateTime(incident.resolvedAt)}
+          {!isProjectArchived && (
+            <div className="rounded-3xl border border-white/[0.06] bg-[#202027] p-5">
+              <h2 className="text-sm font-semibold text-[#F5F5F7]">
+                Status Transition
+              </h2>
+              <p className="mt-1 text-xs text-[#A3A3AD]">
+                Move this incident to an allowed next state.
               </p>
-            )}
-          </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {allowedNextStatuses.map((target) => (
+                  <button
+                    key={target}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleStatusChange(target)}
+                    className="rounded-xl border border-white/[0.08] bg-[#292933] px-3 py-1.5 text-xs font-medium capitalize text-[#F5F5F7] transition hover:border-[#3B5BFF] hover:bg-[#3B5BFF]/20 disabled:opacity-50"
+                  >
+                    {target.replace("_", " ")}
+                  </button>
+                ))}
+              </div>
+              {incident.resolvedAt && (
+                <p className="mt-3 text-[11px] text-[#22C55E]">
+                  Resolved at: {formatDateTime(incident.resolvedAt)}
+                </p>
+              )}
+            </div>
+          )}
 
-          {isProjectHead && (
+          {isProjectHead && !isProjectArchived && (
             <div className="rounded-3xl border border-white/[0.06] bg-[#202027] p-5">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-[#F5F5F7]">
                 <UserCheck className="h-4 w-4 text-[#3B5BFF]" />

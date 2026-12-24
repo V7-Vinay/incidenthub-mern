@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   ArrowRight,
@@ -17,6 +17,8 @@ import { extractErrorMessage } from "../api/axios.js";
 const RegisterPage = () => {
   const { register, login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirectTo = location.state?.from?.pathname || "/";
 
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [showPassword, setShowPassword] = useState(false);
@@ -61,7 +63,7 @@ const RegisterPage = () => {
         email: form.email.trim(),
         password: form.password
       });
-      navigate("/", { replace: true });
+      navigate(redirectTo, { replace: true });
     } catch (err) {
       setError(extractErrorMessage(err, "Registration failed."));
     } finally {

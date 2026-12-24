@@ -423,5 +423,202 @@ describe("Project, Membership, Invitation & Project-Scoped Incident APIs", () =>
             const secondRun = await migrateProjectHeadRole();
             expect(secondRun.modifiedCount).toBe(0);
         });
+
+        test("archived project makes incidents read-only while allowing reads", async () => {
+            const projRes = await request(app)
+                .post("/api/v1/projects")
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ name: "Archive Test Project" });
+            expect(projRes.status).toBe(201);
+            const projId = projRes.body.data.project._id;
+
+            const incRes = await request(app)
+                .post("/api/v1/incidents")
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({
+                    projectId: projId,
+                    title: "Pre-archive incident",
+                    description: "Created before archiving",
+                    severity: "medium",
+                    category: "application",
+                    affectedService: "api"
+                });
+            expect(incRes.status).toBe(201);
+            const incId = incRes.body.data.incident._id;
+
+            const archiveRes = await request(app)
+                .delete(`/api/v1/projects/${projId}`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(archiveRes.status).toBe(200);
+
+            // Mutations are blocked
+            const patchRes = await request(app)
+                .patch(`/api/v1/incidents/${incId}`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ title: "Edited" });
+            expect(patchRes.status).toBe(400);
+
+            const statusRes = await request(app)
+                .patch(`/api/v1/incidents/${incId}/status`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ status: "in_progress" });
+            expect(statusRes.status).toBe(400);
+
+            const commentRes = await request(app)
+                .post(`/api/v1/incidents/${incId}/comments`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ content: "Blocked comment" });
+            expect(commentRes.status).toBe(400);
+
+            const deleteRes = await request(app)
+                .delete(`/api/v1/incidents/${incId}`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(deleteRes.status).toBe(400);
+
+            // Reads remain allowed
+            const getRes = await request(app)
+                .get(`/api/v1/incidents/${incId}`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(getRes.status).toBe(200);
+
+            const listCommRes = await request(app)
+                .get(`/api/v1/incidents/${incId}/comments`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(listCommRes.status).toBe(200);
+
+            const listActRes = await request(app)
+                .get(`/api/v1/incidents/${incId}/activity`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(listActRes.status).toBe(200);
+        });
+
+        test("removing a project member unassigns active incidents, preserves resolved/closed, logs activity, and revokes access", async () => {
+            const projRes = await request(app)
+                .post("/api/v1/projects")
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ name: "Member Removal Cleanup Project" });
+            expect(projRes.status).toBe(201);
+            const projId = projRes.body.data.project._id;
+
+            // Cannot remove the final project head
+            const removeHeadRes = await request(app)
+                .delete(`/api/v1/projects/${projId}/members/${head1._id}`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(removeHeadRes.status).toBe(400);
+
+            // Invite and accept member1
+            const invRes = await request(app)
+                .post(`/api/v1/projects/${projId}/invitations`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ email: member1.email });
+            expect(invRes.status).toBe(201);
+            const rawToken = invRes.body.data.invitationUrl.split("/invitations/")[1];
+
+            const acceptRes = await request(app)
+                .post(`/api/v1/invitations/${rawToken}/accept`)
+                .set("Authorization", `Bearer ${member1Token}`);
+            expect(acceptRes.status).toBe(200);
+
+            const createAssignedIncident = async (title, targetStatus) => {
+                const res = await request(app)
+                    .post("/api/v1/incidents")
+                    .set("Authorization", `Bearer ${head1Token}`)
+                    .send({
+                        projectId: projId,
+                        title,
+                        description: `Test ${title}`,
+                        severity: "high",
+                        category: "application",
+                        affectedService: "api",
+                        assignedTo: member1._id.toString()
+                    });
+                expect(res.status).toBe(201);
+                const incId = res.body.data.incident._id;
+
+                if (targetStatus !== "open") {
+                    const stRes = await request(app)
+                        .patch(`/api/v1/incidents/${incId}/status`)
+                        .set("Authorization", `Bearer ${head1Token}`)
+                        .send({ status: targetStatus });
+                    expect(stRes.status).toBe(200);
+                }
+                return incId;
+            };
+
+            const openId = await createAssignedIncident("Open Inc", "open");
+            const inProgId = await createAssignedIncident("InProg Inc", "in_progress");
+            const resolvedId = await createAssignedIncident("Resolved Inc", "resolved");
+            const closedId = await createAssignedIncident("Closed Inc", "closed");
+
+            // Remove member1
+            const removeRes = await request(app)
+                .delete(`/api/v1/projects/${projId}/members/${member1._id}`)
+                .set("Authorization", `Bearer ${head1Token}`);
+            expect(removeRes.status).toBe(200);
+
+            // Active incidents unassigned; resolved/closed preserved
+            const [openInc, inProgInc, resolvedInc, closedInc] = await Promise.all([
+                Incident.findById(openId),
+                Incident.findById(inProgId),
+                Incident.findById(resolvedId),
+                Incident.findById(closedId)
+            ]);
+            expect(openInc.assignedTo).toBeNull();
+            expect(inProgInc.assignedTo).toBeNull();
+            expect(resolvedInc.assignedTo.toString()).toBe(member1._id.toString());
+            expect(closedInc.assignedTo.toString()).toBe(member1._id.toString());
+
+            // Activity logged for unassigned active incidents
+            const openActivities = await Activity.find({
+                incidentId: openId,
+                action: "ENGINEER_ASSIGNED",
+                "metadata.reason": "member_removed"
+            });
+            expect(openActivities).toHaveLength(1);
+            expect(openActivities[0].metadata.to).toBeNull();
+
+            // Removed member loses project & incident access (403)
+            const deniedProj = await request(app)
+                .get(`/api/v1/projects/${projId}`)
+                .set("Authorization", `Bearer ${member1Token}`);
+            expect(deniedProj.status).toBe(403);
+
+            const deniedInc = await request(app)
+                .get(`/api/v1/incidents/${openId}`)
+                .set("Authorization", `Bearer ${member1Token}`);
+            expect(deniedInc.status).toBe(403);
+        });
+
+        test("handles concurrent invitation acceptance atomically without duplicate membership", async () => {
+            const projRes = await request(app)
+                .post("/api/v1/projects")
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ name: "Concurrent Invite Project" });
+            const projId = projRes.body.data.project._id;
+
+            const invRes = await request(app)
+                .post(`/api/v1/projects/${projId}/invitations`)
+                .set("Authorization", `Bearer ${head1Token}`)
+                .send({ email: member1.email });
+            const rawToken = invRes.body.data.invitationUrl.split("/invitations/")[1];
+
+            const [resA, resB] = await Promise.all([
+                request(app)
+                    .post(`/api/v1/invitations/${rawToken}/accept`)
+                    .set("Authorization", `Bearer ${member1Token}`),
+                request(app)
+                    .post(`/api/v1/invitations/${rawToken}/accept`)
+                    .set("Authorization", `Bearer ${member1Token}`)
+            ]);
+
+            const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+            expect(statuses).toEqual([200, 400]);
+
+            const memberships = await ProjectMember.find({
+                projectId: projId,
+                userId: member1._id
+            });
+            expect(memberships).toHaveLength(1);
+        });
     });
 });

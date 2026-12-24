@@ -2,10 +2,14 @@ import { jest, describe, test, expect, afterEach } from "@jest/globals";
 import { parseIntegerEnv } from "../../src/config/env.js";
 
 const ENV_KEYS = [
+    "NODE_ENV",
     "PORT",
     "TRUST_PROXY",
+    "CLIENT_URL",
     "RATE_LIMIT_WINDOW_MS",
     "RATE_LIMIT_MAX",
+    "AUTH_RATE_LIMIT_WINDOW_MS",
+    "AUTH_RATE_LIMIT_MAX",
     "SHUTDOWN_TIMEOUT_MS",
     "MONGODB_SERVER_SELECTION_TIMEOUT_MS",
     "MONGODB_CONNECT_TIMEOUT_MS"
@@ -92,6 +96,88 @@ describe("Numeric & Proxy Environment Configuration", () => {
 
         const { validateEnv } = await import("../../src/config/env.js");
         expect(() => validateEnv()).toThrow("at least 32 characters");
+
+        process.env.MONGODB_URI = origUri;
+        process.env.MONGODB_DB_NAME = origDb;
+        if (origSecret === undefined) {
+            delete process.env.JWT_SECRET;
+        } else {
+            process.env.JWT_SECRET = origSecret;
+        }
+    });
+
+    test("configures cross-site production cookies and auth rate limit defaults when NODE_ENV=production", async () => {
+        process.env.NODE_ENV = "production";
+        process.env.CLIENT_URL = "https://app.example.com, https://preview.example.com";
+        delete process.env.AUTH_RATE_LIMIT_MAX;
+        jest.resetModules();
+
+        const { env } = await import("../../src/config/env.js");
+
+        expect(env.isProduction).toBe(true);
+        expect(env.allowedOrigins).toEqual([
+            "https://app.example.com",
+            "https://preview.example.com"
+        ]);
+        expect(env.refreshCookieOptions).toEqual({
+            httpOnly: true,
+            secure: true,
+            sameSite: "none",
+            path: "/api/v1/auth"
+        });
+        expect(env.authRateLimitMax).toBe(20);
+    });
+
+    test("configures development cookies and auth rate limit defaults when NODE_ENV=development", async () => {
+        process.env.NODE_ENV = "development";
+        delete process.env.CLIENT_URL;
+        delete process.env.AUTH_RATE_LIMIT_MAX;
+        jest.resetModules();
+
+        const { env } = await import("../../src/config/env.js");
+
+        expect(env.isDevelopment).toBe(true);
+        expect(env.allowedOrigins).toEqual(["http://localhost:5173"]);
+        expect(env.refreshCookieOptions).toEqual({
+            httpOnly: true,
+            secure: false,
+            sameSite: "lax",
+            path: "/api/v1/auth"
+        });
+        expect(env.authRateLimitMax).toBe(1000);
+    });
+
+    test("validateEnv requires valid CLIENT_URL origins in production and supports comma-separated origins", async () => {
+        const origUri = process.env.MONGODB_URI;
+        const origDb = process.env.MONGODB_DB_NAME;
+        const origSecret = process.env.JWT_SECRET;
+
+        process.env.NODE_ENV = "production";
+        process.env.MONGODB_URI = "mongodb://localhost:27017";
+        process.env.MONGODB_DB_NAME = "incidenthub_test";
+        process.env.JWT_SECRET = "a-very-strong-secret-that-is-over-32-chars";
+
+        process.env.CLIENT_URL = "";
+        jest.resetModules();
+        let mod = await import("../../src/config/env.js");
+        expect(() => mod.validateEnv()).toThrow("CLIENT_URL");
+        delete process.env.CLIENT_URL;
+        expect(() => mod.validateEnv()).toThrow("CLIENT_URL");
+
+        process.env.CLIENT_URL = "*";
+        jest.resetModules();
+        mod = await import("../../src/config/env.js");
+        expect(() => mod.validateEnv()).toThrow("cannot contain wildcards");
+
+        process.env.CLIENT_URL = "https://app.example.com/";
+        jest.resetModules();
+        mod = await import("../../src/config/env.js");
+        expect(() => mod.validateEnv()).toThrow("without path, query, or trailing slash");
+
+        process.env.CLIENT_URL = "https://app.example.com,https://admin.example.com";
+        jest.resetModules();
+        mod = await import("../../src/config/env.js");
+        expect(() => mod.validateEnv()).not.toThrow();
 
         process.env.MONGODB_URI = origUri;
         process.env.MONGODB_DB_NAME = origDb;

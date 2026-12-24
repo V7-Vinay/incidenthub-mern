@@ -24,13 +24,8 @@ if (env.trustProxy > 0) {
 app.use(helmet());
 
 // 2. CORS configuration (restricted to configured frontend origin, credential-ready)
-const allowedOrigins = env.clientUrl
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
 const corsOptions = {
-    origin: allowedOrigins,
+    origin: env.allowedOrigins,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
     credentials: true,

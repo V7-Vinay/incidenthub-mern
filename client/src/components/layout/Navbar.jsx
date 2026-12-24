@@ -158,7 +158,7 @@ const Navbar = () => {
         {/* Center Pill Navigation (Desktop) */}
         <nav
           aria-label="Primary navigation"
-          className="hidden items-center gap-1 rounded-full border border-white/[0.05] bg-[#19191F] p-1 md:flex"
+          className="hidden items-center gap-1 rounded-full border border-white/[0.05] bg-[#19191F] p-1 lg:flex"
         >
           {NAV_ITEMS.map((item) => (
             <NavLink
@@ -166,7 +166,7 @@ const Navbar = () => {
               to={item.to}
               end={item.end}
               className={({ isActive }) =>
-                `rounded-full px-5 py-1.5 text-xs font-medium transition ${
+                `whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-medium transition xl:px-5 ${
                   isActive
                     ? "bg-[#292933] text-[#F5F5F7] shadow-sm"
                     : "text-[#A3A3AD] hover:text-[#F5F5F7]"
@@ -376,21 +376,21 @@ const Navbar = () => {
             )}
           </div>
 
-          {/* Mobile Hamburger */}
+          {/* Mobile/Tablet Hamburger */}
           <button
             type="button"
             aria-label="Toggle menu"
             onClick={() => setMobileOpen((v) => !v)}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.06] bg-[#19191F] text-[#F5F5F7] md:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.06] bg-[#19191F] text-[#F5F5F7] lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile/Tablet Navigation Drawer */}
       {mobileOpen && (
-        <nav className="border-t border-white/[0.06] bg-[#19191F] px-4 py-3 md:hidden">
+        <nav className="border-t border-white/[0.06] bg-[#19191F] px-4 py-3 lg:hidden">
           <div className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => (
               <NavLink

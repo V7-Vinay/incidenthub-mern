@@ -314,22 +314,22 @@ const TeamPage = () => {
                     Team Overview
                   </h2>
                   <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    <div className="rounded-2xl bg-[#292933]/70 p-4">
+                    <div className="min-w-0 rounded-2xl bg-[#292933]/70 p-4">
                       <span className="text-xs text-[#A3A3AD]">Project</span>
-                      <p className="mt-1 text-sm font-semibold text-[#F5F5F7]">
+                      <p className="mt-1 truncate text-sm font-semibold text-[#F5F5F7]">
                         {project.name}
                       </p>
                     </div>
-                    <div className="rounded-2xl bg-[#292933]/70 p-4">
+                    <div className="min-w-0 rounded-2xl bg-[#292933]/70 p-4">
                       <span className="text-xs text-[#A3A3AD]">Project Head</span>
-                      <p className="mt-1 text-sm font-semibold text-[#F5F5F7]">
+                      <p className="mt-1 truncate text-sm font-semibold text-[#F5F5F7]">
                         {projectHeadMember?.user?.name || project.createdBy?.name}
                       </p>
-                      <p className="text-xs text-[#A3A3AD]">
+                      <p className="truncate text-xs text-[#A3A3AD]">
                         {projectHeadMember?.user?.email || project.createdBy?.email}
                       </p>
                     </div>
-                    <div className="rounded-2xl bg-[#292933]/70 p-4">
+                    <div className="min-w-0 rounded-2xl bg-[#292933]/70 p-4">
                       <span className="text-xs text-[#A3A3AD]">
                         Total Members
                       </span>

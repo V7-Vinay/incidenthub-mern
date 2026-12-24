@@ -10,8 +10,15 @@ export const getIncidentsRequest = async (params = {}) => {
   return data;
 };
 
-export const getIncidentStatsRequest = async () => {
-  const { data } = await apiClient.get("/incidents/stats");
+export const getIncidentStatsRequest = async (params = {}) => {
+  const cleanedParams = Object.fromEntries(
+    Object.entries(params).filter(
+      ([, value]) => value !== undefined && value !== null && value !== ""
+    )
+  );
+  const { data } = await apiClient.get("/incidents/stats", {
+    params: cleanedParams
+  });
   return data;
 };
 

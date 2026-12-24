@@ -67,6 +67,7 @@ export const ProjectProvider = ({ children }) => {
       if (!active) return;
       if (!isAuthenticated) {
         setProjects([]);
+        selectProject("");
       } else {
         refreshProjects();
       }
@@ -74,7 +75,7 @@ export const ProjectProvider = ({ children }) => {
     return () => {
       active = false;
     };
-  }, [isAuthenticated, isInitializing, refreshProjects]);
+  }, [isAuthenticated, isInitializing, refreshProjects, selectProject]);
 
   const selectedProject = useMemo(
     () => projects.find((p) => p._id === selectedProjectId) || null,

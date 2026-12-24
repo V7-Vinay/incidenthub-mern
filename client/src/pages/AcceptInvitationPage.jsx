@@ -156,6 +156,7 @@ const AcceptInvitationPage = () => {
                 </Link>
                 <Link
                   to="/register"
+                  state={{ from: location }}
                   className="block w-full rounded-xl border border-white/[0.08] bg-[#202027] py-2.5 text-center text-xs font-medium text-[#F5F5F7]"
                 >
                   Create Account

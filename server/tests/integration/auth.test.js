@@ -268,6 +268,38 @@ describe("Phase 3 Authentication API Integration", () => {
             expect(res.status).toBe(401);
             expect(res.body.success).toBe(false);
         });
+
+        test("handles concurrent refresh requests atomically with only one valid rotation", async () => {
+            const { payload } = await registerTestUser();
+            const loginRes = await request(app).post("/api/v1/auth/login").send({
+                email: payload.email,
+                password: payload.password
+            });
+
+            const firstCookie = extractCookieValue(
+                loginRes.headers["set-cookie"],
+                env.refreshTokenCookieName
+            );
+
+            const [resA, resB] = await Promise.all([
+                request(app)
+                    .post("/api/v1/auth/refresh")
+                    .set("Cookie", [`${env.refreshTokenCookieName}=${firstCookie}`]),
+                request(app)
+                    .post("/api/v1/auth/refresh")
+                    .set("Cookie", [`${env.refreshTokenCookieName}=${firstCookie}`])
+            ]);
+
+            const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+            expect(statuses).toEqual([200, 401]);
+
+            const sessions = await RefreshTokenSession.find({
+                userId: loginRes.body.data.user.id
+            });
+            // Original session + at most 1 replacement session (never 2 replacements)
+            expect(sessions).toHaveLength(2);
+            expect(sessions.filter((s) => s.replacedByTokenHash !== null)).toHaveLength(1);
+        });
     });
 
     describe("POST /api/v1/auth/logout", () => {
